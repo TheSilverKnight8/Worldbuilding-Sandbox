@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowLeft, X } from 'lucide-react';
 import { ButtonLink, Spinner, cx } from '../components/ui';
 // The entries (and their editor) load only when first opened, so the map opens as quickly as before.
 const EntriesView = lazy(() => import('../entries/EntriesView').then((m) => ({ default: m.EntriesView })));
+const DiplomacyView = lazy(() => import('../diplomacy/DiplomacyView').then((m) => ({ default: m.DiplomacyView })));
 import { closeWorld, dismissNotice, getMap, openWorld, useApp } from '../lib/store';
 import { MapEditor } from '../map/MapEditor';
 import { MapSetup } from '../map/MapSetup';
@@ -12,7 +13,7 @@ import { MapSetup } from '../map/MapSetup';
 export function WorldPage() {
   const { id = '', '*': rest = '' } = useParams();
   const parts = rest.split('/').filter(Boolean);
-  const view = parts[0] === 'entries' ? 'entries' : 'map';
+  const view = parts[0] === 'entries' ? 'entries' : parts[0] === 'diplomacy' ? 'diplomacy' : 'map';
   const entryId = view === 'entries' ? (parts[1] ?? null) : null;
   const open = useApp((s) => s.open);
   const notice = useApp((s) => s.notice);
@@ -40,6 +41,18 @@ export function WorldPage() {
             }
           >
             <EntriesView world={open.world} entryId={entryId} />
+          </Suspense>
+        )}
+        {view === 'diplomacy' && (
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center gap-3 text-muted">
+                <Spinner />
+                Opening the diplomacy web
+              </div>
+            }
+          >
+            <DiplomacyView world={open.world} />
           </Suspense>
         )}
         {notice && (

@@ -11,6 +11,7 @@ import {
   formatNumber,
   kindOptions,
   nameOf,
+  readChoice,
   readDate,
   readDemographics,
   readEra,
@@ -161,6 +162,19 @@ export function FieldEditor({ def, entry, doc }: Props) {
       return <TextArea label={def.label} value={readText(value)} hint={def.hint} onCommit={(v) => set(entry, def.key, v.trim() ? v : undefined)} />;
     case 'demographics':
       return <DemographicsEditor entry={entry} doc={doc} def={def} />;
+    case 'choice': {
+      const v = readChoice(value, def.options);
+      return (
+        <select aria-label={def.label} className="entry-input min-w-48" value={v ?? ''} onChange={(e) => set(entry, def.key, e.target.value || undefined)}>
+          {!v && <option value="">Not set</option>}
+          {def.options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      );
+    }
     case 'size': {
       const s = readSize(value);
       return (

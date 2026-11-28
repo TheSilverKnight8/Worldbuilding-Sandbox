@@ -660,6 +660,42 @@ Stage 9 is built in two parts, each with a checkpoint (Caleb): the region overla
 
 - Format version **12** adds `MapInfo.regions` (empty for older maps) and gives every nation, culture and faction from an older world a map color, each kind's colors picked to differ.
 
+## The diplomacy web (Stage 9, part 2)
+
+The spec: a web of connections between nations, cultures, and factions or people groups; strands are mutual, a pair can have more than one, each has a base type (Allied, Friendly, Neutral, Tense, Hostile, At war, Trade partner) and free write; the web changes only by hand; a diplomacy strand is an entry type; a nation's page shows its relations. Caleb's answers:
+
+| Question | Caleb |
+| --- | --- |
+| Where | A third view: Map, Entries, Diplomacy in the world's header. |
+| Layout | On the map: each nation, culture and faction at the middle of its painted region on a faint copy of the map; ones not painted to the side. |
+| Pairs | Any two of the three kinds. |
+| Strands | As entries: each with its own page, in the Entries list and search; nation, culture and faction pages list their relations. |
+| Lines | The proposal: Allied dark green, Friendly light green, Neutral gray, Tense amber dashed, Hostile red, At war thick dark red, Trade partner blue dotted. |
+| Making strands | By dragging in the web, and from an entry's page (not from New entry). |
+| Filters | Kinds and types. |
+| The map under it | Atlas only. |
+
+### Strands
+
+| Item | Choice |
+| --- | --- |
+| Stored | Records of kind `strand` (already in the agreed data shape): fields `a` and `b` (the two sides, by ID; the order does not matter) and `type` (one of the seven, by key). No format change. |
+| Name | A strand has no name of its own (the spec gives it none): it is called by its sides ("Arden – Brel") in the list, search, links and its page, so renaming a side renames it everywhere. |
+| Page | Its two sides (any nation, culture or faction), its type, and free write, like any entry. |
+| Relations | Nation, culture and faction pages list their strands (the type's line, the type, the other side, a link to the strand) and have **Add a relation**: pick the other side and the type. |
+| Deleting | Deleting a strand deletes it. Deleting a nation, culture or faction leaves its strands, with that side not set (their free write is kept); the web does not draw them. |
+
+### The view
+
+| Item | Choice |
+| --- | --- |
+| The map | The whole map in the atlas look (land, biomes, rivers, cliffs, roads, icons; no text, decorations or overlays), faded under the web. It pans (drag) and zooms (wheel) like the map; **Fit** fits it again. |
+| Markers | A nation is a circle, a culture a diamond, a faction a square, in its map color, with its name. Each sits at the middle of its painted region: the painted polygon nearest the region's center of area, so it is always on the region. Markers that land on each other are nudged apart. Ones not painted are lined up in a strip at the right, "Not on the map", which stays put while the map moves. |
+| Lines | One per strand, straight between the two markers, styled by type (as proposed); several strands between a pair sit side by side. |
+| Making | Drag from one marker to another, then pick the type. |
+| Selecting | Click a marker: its relations, each opening its strand. Click a line: its sides, its type (changeable), **Open the strand** and **Delete**. `Escape` lets go. |
+| Filters | Show or hide nations, cultures and factions (their strands go with them) and each type of strand; the type list is also the key to the lines. |
+
 ## Data structure (agreed with Caleb)
 
 In `src/lib/world/types.ts`. Settled in Stage 1 because it is costly to change once material is entered.

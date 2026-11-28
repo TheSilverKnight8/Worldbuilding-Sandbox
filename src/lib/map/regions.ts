@@ -149,3 +149,39 @@ export function territory(doc: WorldDoc, data: { graph: Graph; land: Uint8Array;
 
 /** The overlay an entry kind is painted on. */
 export const layerOf = (kind: string): RegionLayer | null => (kind === 'nation' || kind === 'culture' || kind === 'faction' ? kind : null);
+
+/**
+ * The middle of each painted region in an overlay (for the diplomacy web, Caleb: each sits at
+ * the middle of its painted region): the painted polygon nearest the region's center of area, so
+ * it always falls on the region even when it is curved or in pieces. By entry ID.
+ */
+export function regionMiddles(map: { regions: Record<RegionLayer, { slots: (string | null)[] }> }, data: { graph: Graph; land: Uint8Array; regions: Record<RegionLayer, Uint16Array> }, layer: RegionLayer): Map<string, [number, number]> {
+  const g = data.graph;
+  const a = cellAreas(g);
+  const v = data.regions[layer];
+  const sum = new Map<number, [number, number, number]>();
+  for (let c = 0; c < v.length; c++) {
+    const s = v[c];
+    if (!s || !data.land[c]) continue;
+    const t = sum.get(s) ?? [0, 0, 0];
+    t[0] += g.centers[c * 2] * a[c];
+    t[1] += g.centers[c * 2 + 1] * a[c];
+    t[2] += a[c];
+    sum.set(s, t);
+  }
+  const best = new Map<number, { c: number; d: number }>();
+  for (let c = 0; c < v.length; c++) {
+    const s = v[c];
+    if (!s || !data.land[c]) continue;
+    const t = sum.get(s)!;
+    const d = Math.hypot(g.centers[c * 2] - t[0] / t[2], g.centers[c * 2 + 1] - t[1] / t[2]);
+    const b = best.get(s);
+    if (!b || d < b.d) best.set(s, { c, d });
+  }
+  const out = new Map<string, [number, number]>();
+  for (const [s, { c }] of best) {
+    const id = map.regions[layer].slots[s];
+    if (id) out.set(id, [g.centers[c * 2], g.centers[c * 2 + 1]]);
+  }
+  return out;
+}

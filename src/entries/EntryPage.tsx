@@ -4,12 +4,13 @@ import { cx } from '../components/ui';
 import { ICON_SETS, biomeFields } from '../lib/map/biomes';
 import { paperTexture } from '../lib/map/paper';
 import { updateBiome, updateEntry } from '../lib/store';
-import { FIELDS, KIND_LABEL, backlinks, formatNumber, nationSettlements, readRefs, type EntryKind } from '../lib/world/entries';
+import { FIELDS, KIND_LABEL, backlinks, entryTitle, formatNumber, nationSettlements, readRefs, type EntryKind } from '../lib/world/entries';
 import type { IconSet, WorldDoc, WorldRecord } from '../lib/world/types';
 import { FieldEditor } from './fields';
 import { FreeWrite } from './FreeWrite';
 import { Gallery, useImageUrl } from './Gallery';
 import { OnTheMap, PlaceFacts, RegionFacts } from './OnTheMap';
+import { Relations } from './Relations';
 import { PLACE_KINDS } from '../lib/map/nodes';
 
 // An entry's page (Stage 7), in the world's look (SPEC.md: entry pages follow the style toggle):
@@ -30,6 +31,7 @@ const KIND_COLOR: Record<EntryKind, string> = {
   info: '#5a6f8f',
   group: '#6b7d3a',
   biome: '#5f8f4e',
+  strand: '#8a4b4b',
 };
 
 let paperUrl: string | null = null;
@@ -49,7 +51,7 @@ export function EntryPage({ entry, doc, look }: { entry: WorldRecord; doc: World
       <div className="entry-head">
         {cover && <img src={cover} alt="" className="entry-cover" />}
         <p className="entry-kind">{KIND_LABEL[kind]}</p>
-        <NameField entry={entry} />
+        {kind === 'strand' ? <h1 className="entry-title">{entryTitle(doc, entry)}</h1> : <NameField entry={entry} />}
         <div className="entry-rule" aria-hidden />
       </div>
 
@@ -78,6 +80,8 @@ export function EntryPage({ entry, doc, look }: { entry: WorldRecord; doc: World
 
         <OnTheMap entry={entry} doc={doc} />
 
+        <Relations entry={entry} doc={doc} />
+
         <section className="entry-section">
           <FreeWrite key={entry.id} entry={entry} />
         </section>
@@ -94,7 +98,7 @@ export function EntryPage({ entry, doc, look }: { entry: WorldRecord; doc: World
               {links.map(({ record, via }) => (
                 <li key={record.id}>
                   <Link to={`/world/${doc.id}/entries/${record.id}`} className="entry-backlink">
-                    {record.name || 'Untitled'}
+                    {entryTitle(doc, record)}
                   </Link>
                   <span className="entry-muted">
                     {' '}

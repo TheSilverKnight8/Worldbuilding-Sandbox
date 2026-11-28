@@ -5,8 +5,10 @@ import type { FieldValue, RecordKind, WorldDoc, WorldRecord } from './types';
 // HTML, see src/entries/FreeWrite.tsx) and links made in it are `links` (record IDs). Every
 // reader here is defensive: a field holding something unexpected reads as empty.
 
-/** Kinds with entry pages now. Timeline events come with timelines (Stage 10), diplomacy strands with diplomacy (Stage 9). */
-export const ENTRY_KINDS = ['settlement', 'nation', 'culture', 'language', 'faction', 'feature', 'landmark', 'road', 'info', 'group', 'biome'] as const;
+/** Kinds with entry pages now. Timeline events come with timelines (Stage 10). Diplomacy strands (Stage 9) are made in the diplomacy web and from entry pages, not from New entry. */
+export const ENTRY_KINDS = ['settlement', 'nation', 'culture', 'language', 'faction', 'feature', 'landmark', 'road', 'info', 'group', 'biome', 'strand'] as const;
+/** The kinds New entry offers (Caleb: strands are made in the web or from a page). */
+export const NEW_ENTRY_KINDS = ENTRY_KINDS.filter((k) => k !== 'strand');
 export type EntryKind = (typeof ENTRY_KINDS)[number];
 export const isEntryKind = (k: string): k is EntryKind => (ENTRY_KINDS as readonly string[]).includes(k);
 
@@ -56,6 +58,20 @@ export const KIND_LISTS = {
 } as const;
 export type KindList = keyof typeof KIND_LISTS;
 
+/** A diplomacy strand's base type (SPEC.md), stored by its key. */
+export const STRAND_TYPES = [
+  { value: 'allied', label: 'Allied' },
+  { value: 'friendly', label: 'Friendly' },
+  { value: 'neutral', label: 'Neutral' },
+  { value: 'tense', label: 'Tense' },
+  { value: 'hostile', label: 'Hostile' },
+  { value: 'war', label: 'At war' },
+  { value: 'trade', label: 'Trade partner' },
+] as const;
+export type StrandType = (typeof STRAND_TYPES)[number]['value'];
+/** What a strand can join: any two of these (Caleb). */
+export const STRAND_SIDES: RecordKind[] = ['nation', 'culture', 'faction'];
+
 export type FieldDef =
   | { key: string; label: string; type: 'number'; unit?: string }
   | { key: string; label: string; type: 'era' }
@@ -65,7 +81,8 @@ export type FieldDef =
   | { key: string; label: string; type: 'kind'; list: KindList }
   | { key: string; label: string; type: 'text'; hint?: string }
   | { key: string; label: string; type: 'demographics' }
-  | { key: string; label: string; type: 'size' };
+  | { key: string; label: string; type: 'size' }
+  | { key: string; label: string; type: 'choice'; options: readonly { value: string; label: string }[] };
 
 /** The structured fields of each type: only details worth filtering or comparing by (SPEC.md). Everything else is free write. */
 export const FIELDS: Record<EntryKind, FieldDef[]> = {
@@ -106,6 +123,12 @@ export const FIELDS: Record<EntryKind, FieldDef[]> = {
   group: [{ key: 'members', label: 'Members', type: 'refs', to: 'any' }],
   // A biome's color and icons are the map's (shown on its page, see EntryPage).
   biome: [],
+  // A diplomacy strand (Stage 9): its two sides and its type; mutual, so the order of the sides does not matter.
+  strand: [
+    { key: 'a', label: 'Between', type: 'ref', to: STRAND_SIDES },
+    { key: 'b', label: 'And', type: 'ref', to: STRAND_SIDES },
+    { key: 'type', label: 'Type', type: 'choice', options: STRAND_TYPES },
+  ],
 };
 
 export const fieldsOf = (kind: RecordKind): FieldDef[] => (isEntryKind(kind) ? FIELDS[kind] : []);
@@ -121,6 +144,9 @@ export const readRef = (v: FieldValue | undefined): string | null => (isStr(v) &
 export const readRefs = (v: FieldValue | undefined): string[] => (Array.isArray(v) ? (v as unknown[]).filter((x): x is string => isStr(x) && !!x) : []);
 export const readKind = (v: FieldValue | undefined): string | null => (isStr(v) && v.trim() ? v : null);
 export const readText = (v: FieldValue | undefined): string => (isStr(v) ? v : '');
+export const readChoice = (v: FieldValue | undefined, options: readonly { value: string }[]): string | null => (isStr(v) && options.some((o) => o.value === v) ? v : null);
+export const readStrandType = (v: FieldValue | undefined): StrandType => (readChoice(v, STRAND_TYPES) as StrandType | null) ?? 'neutral';
+export const strandLabel = (t: StrandType) => STRAND_TYPES.find((o) => o.value === t)!.label;
 
 /** A date in the real-world calendar, to the day where known. Years before 1 are negative (340 BC is -340); there is no year 0. */
 export interface EntryDate {
@@ -184,7 +210,32 @@ export function readSize(v: FieldValue | undefined): Size | null {
 
 // ------------------------------------------------------------------ showing fields
 
-export const nameOf = (doc: WorldDoc, id: string) => doc.records[id]?.name || (doc.records[id] ? 'Untitled' : 'Deleted entry');
+export const nameOf = (doc: WorldDoc, id: string) => (doc.records[id] ? entryTitle(doc, doc.records[id]) : 'Deleted entry');
+
+/** What an entry is called: its name; a diplomacy strand (which has no name of its own) by its two sides. */
+export function entryTitle(doc: WorldDoc, r: WorldRecord): string {
+  if (r.kind !== 'strand') return r.name || 'Untitled';
+  const side = (v: FieldValue | undefined) => {
+    const id = readRef(v);
+    const o = id ? doc.records[id] : undefined;
+    return o ? o.name || 'Untitled' : 'Not set';
+  };
+  return `${side(r.fields.a)} – ${side(r.fields.b)}`;
+}
+
+/** The diplomacy strands of a nation, culture or faction: each with the other side and its type. Shown, not stored. */
+export function relationsOf(doc: WorldDoc, id: string): { strand: WorldRecord; other: string | null; type: StrandType }[] {
+  const out: { strand: WorldRecord; other: string | null; type: StrandType }[] = [];
+  for (const r of Object.values(doc.records)) {
+    if (r.kind !== 'strand') continue;
+    const a = readRef(r.fields.a);
+    const b = readRef(r.fields.b);
+    if (a !== id && b !== id) continue;
+    out.push({ strand: r, other: a === id ? b : a, type: readStrandType(r.fields.type) });
+  }
+  const order = (t: StrandType) => STRAND_TYPES.findIndex((o) => o.value === t);
+  return out.sort((x, y) => order(x.type) - order(y.type) || (x.other ? nameOf(doc, x.other) : '').localeCompare(y.other ? nameOf(doc, y.other) : ''));
+}
 export const formatNumber = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 
 /** A field's value as words (for the list, search and the page when not editing); '' when empty. */
@@ -221,6 +272,10 @@ export function fieldText(def: FieldDef, value: FieldValue | undefined, doc: Wor
     case 'size': {
       const s = readSize(value);
       return s ? `${formatNumber(s.value)} ${s.unit}` : '';
+    }
+    case 'choice': {
+      const v = readChoice(value, def.options);
+      return v ? def.options.find((o) => o.value === v)!.label : '';
     }
   }
 }
@@ -289,7 +344,7 @@ export function backlinks(doc: WorldDoc, id: string): { record: WorldRecord; via
     for (const f of fieldRefs(r)) if (f.id === id && !via.includes(f.label.toLowerCase())) via.push(f.label.toLowerCase());
     if (via.length) out.push({ record: r, via });
   }
-  return out.sort((a, b) => a.record.name.localeCompare(b.record.name));
+  return out.sort((a, b) => entryTitle(doc, a.record).localeCompare(entryTitle(doc, b.record)));
 }
 
 /** A nation's settlements (those whose nation field is it) and their total population. Shown, not stored (SPEC.md). */

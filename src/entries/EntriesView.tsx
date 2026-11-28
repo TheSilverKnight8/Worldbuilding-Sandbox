@@ -6,7 +6,7 @@ import { Button, Input, Segmented, cx } from '../components/ui';
 import { lookFor, onLookChange, setLook } from '../lib/session';
 import { PLACE_KINDS, entryElevation } from '../lib/map/nodes';
 import { addEntry, deleteEntry, getMap, getMapVersion } from '../lib/store';
-import { ENTRY_KINDS, ERAS, KIND_LABEL, formatNumber, KIND_PLURAL, isEntryKind, kindOptions, type EntryKind, type FieldDef } from '../lib/world/entries';
+import { ENTRY_KINDS, NEW_ENTRY_KINDS, entryTitle, ERAS, KIND_LABEL, formatNumber, KIND_PLURAL, isEntryKind, kindOptions, type EntryKind, type FieldDef } from '../lib/world/entries';
 import type { WorldDoc } from '../lib/world/types';
 import { EntryPage, type Look } from './EntryPage';
 import { Thumb } from './Gallery';
@@ -128,7 +128,7 @@ export function EntriesView({ world, entryId }: { world: WorldDoc; entryId: stri
                   </span>
                 )}
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{record.name || 'Untitled'}</span>
+                  <span className="block truncate text-sm font-medium">{entryTitle(world, record)}</span>
                   <span className={cx('block truncate text-xs', record.id === entryId ? 'text-on-accent/80' : 'text-muted')}>
                     {KIND_LABEL[record.kind]}
                     {PLACE_KINDS.includes(record.kind as EntryKind) && elevationOf(record.id) !== null && ` · ${formatNumber(elevationOf(record.id)!)} m`}
@@ -195,7 +195,7 @@ function NewEntry({ onPick }: { onPick: (k: EntryKind) => void }) {
       </Button>
       {open && (
         <div role="menu" className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-xl border border-line bg-surface py-1 shadow-pop">
-          {ENTRY_KINDS.map((k) => (
+          {NEW_ENTRY_KINDS.map((k) => (
             <button
               key={k}
               type="button"
@@ -284,6 +284,18 @@ function Filters({
                 <YearInput label={`${def.label} from year`} placeholder="From year" value={f.min} onChange={(v) => setF(def.key, { ...f, min: v })} />
                 <YearInput label={`${def.label} to year`} placeholder="To year" value={f.max} onChange={(v) => setF(def.key, { ...f, max: v })} />
               </span>,
+            );
+          case 'choice':
+            return row(
+              def,
+              <select aria-label={`${def.label} is`} className={sel} value={f.value ?? ''} onChange={(e) => setF(def.key, { value: e.target.value || undefined })}>
+                <option value="">Any</option>
+                {def.options.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>,
             );
           case 'kind':
             return row(

@@ -685,6 +685,18 @@ export function addEntry(kind: EntryKind, name?: string): Result<string> {
   return { ok: true, value: r.id };
 }
 
+/** Makes a diplomacy strand between two nations, cultures or factions (Stage 9). Strands have no name of their own: they are called by their sides. */
+export function addStrand(a: string, b: string, type: string): Result<string> {
+  const doc = openDoc();
+  if (!doc) return { ok: false, reason: 'No world is open.' };
+  const ok = (id: string) => ['nation', 'culture', 'faction'].includes(doc.records[id]?.kind ?? '');
+  if (!ok(a) || !ok(b)) return { ok: false, reason: 'A strand joins two nations, cultures or factions.' };
+  if (a === b) return { ok: false, reason: 'A strand joins two different entries.' };
+  const r: WorldRecord = { id: newId(), kind: 'strand', name: '', fields: { a, b, type } };
+  updateWorld((d) => ({ ...d, records: { ...d.records, [r.id]: r } }));
+  return { ok: true, value: r.id };
+}
+
 export interface EntryPatch {
   name?: string;
   /** Fields to set; undefined, null or '' clears one. */

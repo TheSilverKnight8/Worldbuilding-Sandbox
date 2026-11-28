@@ -1,4 +1,4 @@
-import { KIND_LABEL, dateOrder, fieldText, fieldsOf, isEntryKind, plainText, readDate, readDemographics, readEra, readKind, readNumber, readRef, readRefs, readSize, type EntryKind, type FieldDef } from '../lib/world/entries';
+import { KIND_LABEL, entryTitle, dateOrder, fieldText, fieldsOf, isEntryKind, plainText, readDate, readDemographics, readEra, readKind, readNumber, readRef, readRefs, readSize, type EntryKind, type FieldDef } from '../lib/world/entries';
 import type { WorldDoc, WorldRecord } from '../lib/world/types';
 
 // Finding entries (Stage 7): words in names, free write and field values, then filters by type
@@ -50,6 +50,8 @@ function passes(def: FieldDef, r: WorldRecord, f: FieldFilter): boolean {
       return !f.value || (readKind(v) ?? '').trim().toLowerCase() === f.value.trim().toLowerCase();
     case 'text':
       return true;
+    case 'choice':
+      return !f.value || v === f.value;
   }
 }
 
@@ -87,7 +89,7 @@ export function searchEntries(doc: WorldDoc, q: EntryQuery, elevationOf?: (id: s
       out.push({ record: r, score: 0, snippet: snippetAround(text, 0) });
       continue;
     }
-    const name = r.name.toLowerCase();
+    const name = entryTitle(doc, r).toLowerCase();
     const fields = fieldsOf(r.kind)
       .map((def) => fieldText(def, r.fields[def.key], doc))
       .join(' ')
@@ -100,5 +102,5 @@ export function searchEntries(doc: WorldDoc, q: EntryQuery, elevationOf?: (id: s
     const at = words.map((w) => lower.indexOf(w)).filter((i) => i >= 0);
     out.push({ record: r, score, snippet: snippetAround(text, at.length ? Math.min(...at) : 0) });
   }
-  return out.sort((a, b) => b.score - a.score || (a.record.name || '').localeCompare(b.record.name || '') || a.record.id.localeCompare(b.record.id));
+  return out.sort((a, b) => b.score - a.score || entryTitle(doc, a.record).localeCompare(entryTitle(doc, b.record)) || a.record.id.localeCompare(b.record.id));
 }

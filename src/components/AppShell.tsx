@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
-import { AlertTriangle, BookOpen, Check, Globe2, Loader2, Map as MapIcon } from 'lucide-react';
+import { AlertTriangle, BookOpen, Check, Globe2, Loader2, Map as MapIcon, Network } from 'lucide-react';
 import { AppMark } from '../graphics/AppMark';
 import { CroswellLogo, CroswellMark } from '../graphics/Logo';
 import { APP_NAME } from '../config';
@@ -43,7 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Globe2 className="size-4" />
                 <span className="max-w-64 truncate">{open.world.name}</span>
               </NavLink>
-              {/* The world's two views. */}
+              {/* The world's views: the map, the entries, the diplomacy web. */}
               <div className="ml-2 flex rounded-xl border border-line bg-raised p-0.5" aria-label="View">
                 <NavLink to={`/world/${open.world.id}`} end className={viewClass}>
                   <MapIcon className="size-4" />
@@ -52,6 +52,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <NavLink to={`/world/${open.world.id}/entries`} className={viewClass}>
                   <BookOpen className="size-4" />
                   Entries
+                </NavLink>
+                <NavLink to={`/world/${open.world.id}/diplomacy`} className={viewClass}>
+                  <Network className="size-4" />
+                  Diplomacy
                 </NavLink>
               </div>
             </>

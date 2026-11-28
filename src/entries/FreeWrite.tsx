@@ -9,7 +9,7 @@ import type { SuggestionKeyDownProps, SuggestionProps } from '@tiptap/suggestion
 import { Bold, Heading2, Heading3, Italic, Link2, List, ListOrdered, Quote } from 'lucide-react';
 import { cx } from '../components/ui';
 import { getState, updateEntry, useApp } from '../lib/store';
-import { KIND_LABEL, isEntryKind } from '../lib/world/entries';
+import { KIND_LABEL, entryTitle, isEntryKind } from '../lib/world/entries';
 import type { WorldRecord } from '../lib/world/types';
 
 // Free write (Stage 7): simple formatting (headings, bold, italic, lists, quotes) and links to
@@ -28,13 +28,13 @@ function EntryLinkView({ node }: ReactNodeViewProps) {
       as="span"
       className={cx('entry-link', !target && 'entry-link-missing')}
       data-entry-link={id}
-      title={target ? `Open ${target.name || 'Untitled'}` : 'This entry was deleted'}
+      title={target && world ? `Open ${entryTitle(world, target)}` : 'This entry was deleted'}
       onClick={(e: React.MouseEvent) => {
         e.preventDefault();
         if (target && world) navigate(`/world/${world.id}/entries/${id}`);
       }}
     >
-      {target ? target.name || 'Untitled' : 'Deleted entry'}
+      {target && world ? entryTitle(world, target) : 'Deleted entry'}
     </NodeViewWrapper>
   );
 }
@@ -56,12 +56,14 @@ const EntryLink = Mention.extend({
   renderHTML({ node, HTMLAttributes }) {
     // The name at the time of saving is kept inside, for anyone reading the file; the page always shows the current one.
     const world = getState().open;
-    const name = world.kind === 'ready' ? world.world.records[String(node.attrs.id)]?.name : undefined;
+    const rec = world.kind === 'ready' ? world.world.records[String(node.attrs.id)] : undefined;
+    const name = rec && world.kind === 'ready' ? entryTitle(world.world, rec) : undefined;
     return ['span', mergeAttributes({ class: 'entry-link' }, HTMLAttributes), name ?? ''];
   },
   renderText({ node }) {
     const world = getState().open;
-    return (world.kind === 'ready' ? world.world.records[String(node.attrs.id)]?.name : undefined) ?? '';
+    const rec = world.kind === 'ready' ? world.world.records[String(node.attrs.id)] : undefined;
+    return (rec && world.kind === 'ready' ? entryTitle(world.world, rec) : undefined) ?? '';
   },
   addNodeView() {
     return ReactNodeViewRenderer(EntryLinkView, { as: 'span' });
@@ -82,14 +84,16 @@ function matchEntries(query: string, except: string): WorldRecord[] {
   const s = getState().open;
   if (s.kind !== 'ready') return [];
   const q = query.trim().toLowerCase();
-  const list = Object.values(s.world.records).filter((r) => r.id !== except && isEntryKind(r.kind) && (!q || r.name.toLowerCase().includes(q)));
-  const rank = (r: WorldRecord) => (q && r.name.toLowerCase().startsWith(q) ? 0 : 1);
-  return list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).slice(0, 8);
+  const title = (r: WorldRecord) => entryTitle(s.world, r);
+  const list = Object.values(s.world.records).filter((r) => r.id !== except && isEntryKind(r.kind) && (!q || title(r).toLowerCase().includes(q)));
+  const rank = (r: WorldRecord) => (q && title(r).toLowerCase().startsWith(q) ? 0 : 1);
+  return list.sort((a, b) => rank(a) - rank(b) || title(a).localeCompare(title(b))).slice(0, 8);
 }
 
 /** An entry's free write, edited in place. Saves itself as it is typed. */
 export function FreeWrite({ entry, className }: { entry: WorldRecord; className?: string }) {
   const [suggest, setSuggest] = useState<Suggest>(noSuggest);
+  const world = useApp((s) => (s.open.kind === 'ready' ? s.open.world : null));
   // The suggestion plugin's callbacks live in the editor, made once: they reach this component through a ref.
   const live = useRef({ setSuggest, suggest });
   live.current = { setSuggest, suggest };
@@ -189,7 +193,7 @@ export function FreeWrite({ entry, className }: { entry: WorldRecord; className?
                   suggest.command?.(r);
                 }}
               >
-                <span className="truncate">{r.name || 'Untitled'}</span>
+                <span className="truncate">{world ? entryTitle(world, r) : r.name || 'Untitled'}</span>
                 <span className={cx('shrink-0 text-xs', i === suggest.index ? 'text-on-accent/80' : 'text-muted')}>{KIND_LABEL[r.kind]}</span>
               </button>
             ))
