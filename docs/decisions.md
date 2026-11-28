@@ -696,6 +696,36 @@ The spec: a web of connections between nations, cultures, and factions or people
 | Selecting | Click a marker: its relations, each opening its strand. Click a line: its sides, its type (changeable), **Open the strand** and **Delete**. `Escape` lets go. |
 | Filters | Show or hide nations, cultures and factions (their strands go with them) and each type of strand; the type list is also the key to the lines. |
 
+## The master timeline (Stage 10)
+
+The spec: the real-world calendar, dates to the day with BC; "as many timelines of my own as I like"; no playback; a timeline event has a date, a title, the entries involved and free write, and entries show the events that involve them. Caleb's answers:
+
+| Question | Caleb |
+| --- | --- |
+| Where | A fourth view: Map, Entries, Diplomacy, Timeline. |
+| Events and timelines | "one master timeline with expandable ages" (instead of separate timelines). |
+| Display | Both, switchable: a horizontal line and a list. |
+| Spans | Events have an optional end date. |
+| Ages | A named span of dates; the events dated inside it belong to it. Ages may overlap freely. They are entries, with a page and free write. |
+| Founding dates | Shown on the timeline too, with a switch. |
+
+### Events and ages
+
+| Item | Choice |
+| --- | --- |
+| Stored | Events are `event` records: `date`, an optional `end`, `involved` (any entries); the name is the title. Ages are the agreed shape's `timeline` records (unused until now), labelled "Age": `start`, `end`, and a color picked to differ from the other ages'. No format change. |
+| Belonging | An event belongs to every age its date falls inside (from the start of the age's start date to the end of its end date). An end date before the start is ignored. |
+| Pages | Ages and events are entries (New entry offers both). An age's page lists the events dated inside it; an event's page the ages it falls in; every other entry's page the events it is involved in. |
+
+### The Timeline view
+
+| Item | Choice |
+| --- | --- |
+| Line | A horizontal line: ages as colored bands in lanes above it (overlapping ones in separate lanes), events below it (a dot, or a bar for one that spans time) in lanes so their names do not overlap, founding dates as small diamonds. Drag to move along it; the wheel zooms from millennia down to days (ticks in round years, then months, then days; 200 BC, 100 BC, 100, 200 with no year 0). **Fit** shows everything. |
+| List | The same in date order: each age a section, open or closed, with what is dated inside it; events outside every age between the ages. |
+| Expanding | Each age opens and closes (its arrow on the line, its arrow in the list, or **Expand / Collapse** beside them). A closed age hides what is dated inside it, unless another age it falls in is open; its band says how many are hidden. **Zoom to it** fills the line with an age. |
+| Beside it | **New event** and **New age**; the selected event or age, with its name and dates (the same editors as its page), **Open the page** and **Delete**; a selected founding date links to its entry. Events and ages without their dates wait under "Not on the timeline yet". The founding-dates switch is above the timeline. |
+
 ## Data structure (agreed with Caleb)
 
 In `src/lib/world/types.ts`. Settled in Stage 1 because it is costly to change once material is entered.

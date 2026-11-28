@@ -5,8 +5,13 @@ import type { FieldValue, RecordKind, WorldDoc, WorldRecord } from './types';
 // HTML, see src/entries/FreeWrite.tsx) and links made in it are `links` (record IDs). Every
 // reader here is defensive: a field holding something unexpected reads as empty.
 
-/** Kinds with entry pages now. Timeline events come with timelines (Stage 10). Diplomacy strands (Stage 9) are made in the diplomacy web and from entry pages, not from New entry. */
-export const ENTRY_KINDS = ['settlement', 'nation', 'culture', 'language', 'faction', 'feature', 'landmark', 'road', 'info', 'group', 'biome', 'strand'] as const;
+/**
+ * Kinds with entry pages. Diplomacy strands (Stage 9) are made in the diplomacy web and from entry
+ * pages, not from New entry. Timeline events and ages (Stage 10): Caleb chose one master timeline
+ * with ages instead of separate timelines, so an age is stored as the agreed shape's `timeline`
+ * record (a named span of dates), labelled "Age".
+ */
+export const ENTRY_KINDS = ['settlement', 'nation', 'culture', 'language', 'faction', 'feature', 'landmark', 'road', 'info', 'group', 'biome', 'event', 'timeline', 'strand'] as const;
 /** The kinds New entry offers (Caleb: strands are made in the web or from a page). */
 export const NEW_ENTRY_KINDS = ENTRY_KINDS.filter((k) => k !== 'strand');
 export type EntryKind = (typeof ENTRY_KINDS)[number];
@@ -25,7 +30,7 @@ export const KIND_LABEL: Record<RecordKind, string> = {
   group: 'Group',
   biome: 'Biome',
   strand: 'Diplomacy strand',
-  timeline: 'Timeline',
+  timeline: 'Age',
   event: 'Timeline event',
 };
 
@@ -42,7 +47,7 @@ export const KIND_PLURAL: Record<RecordKind, string> = {
   group: 'Groups',
   biome: 'Biomes',
   strand: 'Diplomacy strands',
-  timeline: 'Timelines',
+  timeline: 'Ages',
   event: 'Timeline events',
 };
 
@@ -123,6 +128,17 @@ export const FIELDS: Record<EntryKind, FieldDef[]> = {
   group: [{ key: 'members', label: 'Members', type: 'refs', to: 'any' }],
   // A biome's color and icons are the map's (shown on its page, see EntryPage).
   biome: [],
+  // A timeline event (Stage 10): its date, an end date if it spans time (Caleb), the entries involved. Its name is its title.
+  event: [
+    { key: 'date', label: 'Date', type: 'date' },
+    { key: 'end', label: 'Ends', type: 'date' },
+    { key: 'involved', label: 'Entries involved', type: 'refs', to: 'any' },
+  ],
+  // An age (Stage 10): a named span of dates on the master timeline; the events dated inside it belong to it. Ages may overlap (Caleb).
+  timeline: [
+    { key: 'start', label: 'Starts', type: 'date' },
+    { key: 'end', label: 'Ends', type: 'date' },
+  ],
   // A diplomacy strand (Stage 9): its two sides and its type; mutual, so the order of the sides does not matter.
   strand: [
     { key: 'a', label: 'Between', type: 'ref', to: STRAND_SIDES },
@@ -184,6 +200,26 @@ export function formatDate(d: EntryDate) {
 
 /** Orders dates (earlier first); a date without a month or day sorts at the start of its year or month. */
 export const dateOrder = (d: EntryDate) => d.y * 10000 + (d.m ?? 0) * 100 + (d.d ?? 0);
+
+/** A date as a number of years on a continuous line (for drawing the timeline): 1 BC is just before AD 1, with no year 0. */
+export function dateYears(d: EntryDate): number {
+  const astro = d.y < 0 ? d.y + 1 : d.y;
+  if (!d.m) return astro;
+  let days = 0;
+  for (let m = 1; m < d.m; m++) days += daysIn(d.y, m);
+  days += (d.d ?? 1) - 1;
+  const year = daysIn(d.y, 2) === 29 ? 366 : 365;
+  return astro + days / year;
+}
+
+/** The end of a date as a point on that line: the end of its day, month or year, as far as it is known. */
+export function dateEndYears(d: EntryDate): number {
+  const astro = d.y < 0 ? d.y + 1 : d.y;
+  if (!d.m) return astro + 1;
+  const year = daysIn(d.y, 2) === 29 ? 366 : 365;
+  if (!d.d) return dateYears({ ...d, d: 1 }) + daysIn(d.y, d.m) / year;
+  return dateYears(d) + 1 / year;
+}
 
 /** A culture's share of a settlement's people, in percent. Stored as { cultureId: percent }, in the order added. */
 export interface Share {

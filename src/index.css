@@ -603,3 +603,27 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Entry fields edited beside the timeline (Stage 10): the same editors as on an entry page, in the app's frame. */
+@layer components {
+  .panel-fields .entry-input {
+    height: 2rem;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    background: var(--raised);
+    padding: 0 0.5rem;
+    font-size: 0.875rem;
+  }
+  .panel-fields input.entry-input {
+    width: 6rem;
+  }
+  .panel-fields .entry-chip {
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 0.1rem 0.5rem;
+    font-size: 0.8rem;
+  }
+  .panel-fields .entry-muted {
+    font-size: 0.75rem;
+  }
+}

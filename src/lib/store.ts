@@ -679,7 +679,7 @@ export function addEntry(kind: EntryKind, name?: string): Result<string> {
   if (!doc) return { ok: false, reason: 'No world is open.' };
   // A nation, culture or faction starts with a map color that differs from the others of its kind (Caleb).
   const fields: WorldRecord['fields'] = {};
-  if (kind === 'nation' || kind === 'culture' || kind === 'faction') fields.color = pickColor(Object.values(doc.records).filter((o) => o.kind === kind).map((o) => o.fields.color));
+  if (kind === 'nation' || kind === 'culture' || kind === 'faction' || kind === 'timeline') fields.color = pickColor(Object.values(doc.records).filter((o) => o.kind === kind).map((o) => o.fields.color));
   const r: WorldRecord = { id: newId(), kind, name: name ?? `New ${KIND_LABEL[kind].toLowerCase()}`, fields };
   updateWorld((d) => ({ ...d, records: { ...d.records, [r.id]: r } }));
   return { ok: true, value: r.id };
