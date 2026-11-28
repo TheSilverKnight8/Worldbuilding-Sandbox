@@ -173,8 +173,8 @@ export function DiplomacyView({ world }: { world: WorldDoc }) {
           const dx = b.x - a.x;
           const dy = b.y - a.y;
           const d = Math.hypot(dx, dy);
-          if (d >= 26) continue;
-          const push = (26 - d) / 2;
+          if (d >= 36) continue;
+          const push = (36 - d) / 2;
           const ux = d ? dx / d : 1;
           const uy = d ? dy / d : 0;
           a.x -= ux * push;
