@@ -595,6 +595,40 @@ Caleb asked for "regular paths, bridges, and walled roads like mountain passes, 
 - Format version **10** adds `MapInfo.roads`. Worlds from earlier formats open with no roads.
 - In a file, points off the map are dropped, and so is a road left with fewer than two; stretches of an unknown kind or running backwards are dropped.
 
+## Map items, part 3: decorations (Stage 8)
+
+Nortantis's decorations (looked up in its source, for what it has) are icons placed by hand: compass roses, ships, sea creatures, an anchor, a sea chest, an X marker, and scale bars that are only pictures (they do not measure the map). Caleb's answers:
+
+| Question | Caleb |
+| --- | --- |
+| Which decorations | The three in the spec: a compass rose, a scale bar, ships. |
+| Scale bar | True distances, worked out from the map's size. |
+| Units | Both: kilometers and miles. |
+| Placing | Anywhere, free: placed by hand on land or sea, then moved, resized, mirrored or deleted (not one per polygon). |
+| The look | From a sheet of samples drawn in code (4 compass roses, 4 ships, 3 scale bars, in both looks): compass rose A (classic), all four ships, scale bar A (two rows). |
+
+### Decorations
+
+| Item | Choice |
+| --- | --- |
+| Stored | `MapInfo.decorations`: each with its kind (compass, ship, scale), its middle, its width in map units, and for a ship its drawing and whether it is mirrored. |
+| Drawn | In code (`src/lib/map/art/decorations.ts`), in the map's ink, at the map's scale (they grow with zooming), over the icons and under the text (`src/lib/map/decorations.ts`). Left out when under 8 pixels wide. |
+| Compass rose | Eight points (the four long ones split dark and light; red and blue on the painterly map, the short ones gold) in a ring of 32 ticks, with N, E, S and W outside. 12 polygons across to start. |
+| Ships | Seen from the side, facing east (mirrored: west): a galleon (three masts, castles, gun ports, pennants), a cog (one broad sail, striped red on the painterly map, small castles), a longship (curled prow and stern, shields, oars, a striped sail), a sailing boat (a fore-and-aft sail and a jib). Small waves at the waterline. 3.5 polygons wide to start. |
+| Scale bar | Two rows of blocks: kilometers on top, miles under them, each the largest round distance (1, 2, 2.5 or 5 times a power of ten) within its width, cut into 4 or 5 parts and numbered, the unit after the last number; in IM Fell English. About a fifth of the map wide to start. |
+
+### Decorations mode
+
+| Item | Choice |
+| --- | --- |
+| **Place** | Pick a compass rose, a ship (its drawing, facing east or west) or a scale bar and its width beside the map, then click anywhere. |
+| **Select** | Click one to select it; drag it to move it. The panel gives its width (a scale bar: its longest length), for a ship its drawing and **Faces east / Faces west**, and **Delete** (or `Delete`); `Escape` lets go. Every change joins the undo history. |
+
+### Format
+
+- Format version **11** adds `MapInfo.decorations`. Worlds from earlier formats open with none.
+- In a file, decorations of an unknown kind, or with no place or size, are left out; a ship's drawing out of range reads as the galleon.
+
 ## Data structure (agreed with Caleb)
 
 In `src/lib/world/types.ts`. Settled in Stage 1 because it is costly to change once material is entered.

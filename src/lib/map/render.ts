@@ -8,6 +8,8 @@ import type { RiverShape } from './rivers';
 import { HATCH_TIERS, type CliffDrawing } from './cliffs';
 import { drawTexts } from './text';
 import type { RoadDrawing } from './roads';
+import { drawDecorations } from './decorations';
+import type { Decoration } from '../world/types';
 import type { MapText } from '../world/types';
 import { PAPER_TILE_PIXELS, PAPER_TILE_UNITS, paperTexture } from './paper';
 
@@ -109,6 +111,8 @@ export interface Scene {
   texts?: MapText[];
   /** Roads (Stage 8), as drawn. */
   roads?: RoadDrawing[];
+  /** Decorations (Stage 8), over the icons and under the text; kmPerUnit measures the scale bars. */
+  decorations?: { list: Decoration[]; kmPerUnit: number };
   noisy: NoisyEdges;
 }
 
@@ -237,6 +241,15 @@ export class MapRenderer {
     }
 
     this.drawIcons(view, dpr, scene, style, quick);
+
+    // Decorations over the icons.
+    if (scene.decorations?.list.length) {
+      ctx.save();
+      ctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
+      ctx.clip(rect);
+      drawDecorations(ctx, scene.decorations.list, scene.decorations.kmPerUnit, style, s);
+      ctx.restore();
+    }
 
     // Text over everything, with a soft paper-colored edge so it reads over icons.
     if (scene.texts?.length) {

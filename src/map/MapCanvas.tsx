@@ -16,7 +16,8 @@ import { MapRenderer, type MapStyle, type View } from '../lib/map/render';
 import { computeHeights } from '../lib/map/terrain';
 import { loadMapFonts, measureContext, textAt, textOutline } from '../lib/map/text';
 import type { NodeTarget } from '../lib/map/nodes';
-import type { Cliff, MapText, PlacedIcon, River, Road } from '../lib/world/types';
+import type { Cliff, Decoration, MapText, PlacedIcon, River, Road } from '../lib/world/types';
+import { decorationAt, decorationBox } from '../lib/map/decorations';
 import { nearRoads, roadAt, roadDrawings, roadLineBetween, roadPosition, snapRoad, type RoadDrawing } from '../lib/map/roads';
 
 export type Tool = 'brush' | 'fill' | 'hand';
@@ -26,6 +27,8 @@ export type IconTool = 'place' | 'select';
 export type RiverTool = 'draw' | 'route' | 'select';
 /** In Cliffs mode: draw a cliff along borders, or select one. */
 export type CliffTool = 'draw' | 'select';
+/** In Decorations mode: place a decoration anywhere, or select one (and drag it). */
+export type DecoTool = 'place' | 'select';
 /** In Roads mode: drag a road through polygon middles, click its points freehand, or select one (and mark a stretch of it). */
 export type RoadTool = 'polygons' | 'freehand' | 'select';
 /** In Text mode: add text (a click: straight; a drag: along the line dragged), or select and move it. */
@@ -88,6 +91,16 @@ interface Props {
   onAddRoad: (points: [number, number][]) => void;
   onSelectRoad: (id: string | null) => void;
   onMarkStretch: (stretch: { from: number; to: number } | null) => void;
+  /** Decorations mode: clicks place and select decorations instead of painting. */
+  decorations: Decoration[];
+  decoMode: boolean;
+  decoTool: DecoTool;
+  selectedDeco: string | null;
+  /** Kilometers per map unit, for the scale bars. */
+  kmPerUnit: number;
+  onPlaceDeco: (x: number, y: number) => void;
+  onSelectDeco: (id: string | null) => void;
+  onMoveDeco: (id: string, x: number, y: number) => void;
   texts: MapText[];
   roads: Road[];
   /** Text mode: clicks add, select and move text instead of painting. */
@@ -126,7 +139,7 @@ export { placedToPlacement };
 
 /** The map on screen, in the atlas or painterly look. */
 export function MapCanvas(props: Props) {
-  const { handle, graph, seed, style, looks, placed, hiddenAuto, overlay, iconMode, iconTool, rivers, riverMode, riverTool, selectedRiver, cliffs, cliffMode, cliffTool, selectedCliff, texts, roads, roadMode, roadTool, selectedRoad, markedStretch, textMode, textTool, selectedText, nodeMode, selectedNode, selectedIcon, brush, tool, painter, onHover, onPick, onZoom } = props;
+  const { handle, graph, seed, style, looks, placed, hiddenAuto, overlay, iconMode, iconTool, rivers, riverMode, riverTool, selectedRiver, cliffs, cliffMode, cliffTool, selectedCliff, texts, roads, roadMode, roadTool, selectedRoad, markedStretch, decorations, decoMode, decoTool, selectedDeco, kmPerUnit, textMode, textTool, selectedText, nodeMode, selectedNode, selectedIcon, brush, tool, painter, onHover, onPick, onZoom } = props;
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const renderer = useRef<MapRenderer | null>(null);
@@ -139,7 +152,7 @@ export function MapCanvas(props: Props) {
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [hoverCell, setHoverCell] = useState(-1);
   const [space, setSpace] = useState(false);
-  const drag = useRef<{ kind: 'pan' | 'paint' | 'icon' | 'river' | 'cliff' | 'text' | 'move-text' | 'road' | 'mark'; x: number; y: number; vx: number; vy: number; id?: string; ox?: number; oy?: number } | null>(null);
+  const drag = useRef<{ kind: 'pan' | 'paint' | 'icon' | 'river' | 'cliff' | 'text' | 'move-text' | 'road' | 'mark' | 'deco'; x: number; y: number; vx: number; vy: number; id?: string; ox?: number; oy?: number } | null>(null);
   /** While an icon is dragged: its new position (committed when the drag ends). */
   const [moving, setMoving] = useState<{ id: string; x: number; y: number } | null>(null);
   /** Nodes mode: the icon or text under the cursor. */
@@ -166,6 +179,9 @@ export function MapCanvas(props: Props) {
   const shownIcons = useMemo(() => (moving ? placed.map((i) => (i.id === moving.id ? { ...i, x: moving.x, y: moving.y } : i)) : placed), [placed, moving]);
   const hidden = useMemo(() => new Set(hiddenAuto), [hiddenAuto]);
   const shapes = useMemo(() => riverShapes(rivers, graph, noisy), [rivers, graph, noisy]);
+  /** While a decoration is dragged: its new middle. */
+  const [movingDeco, setMovingDeco] = useState<{ id: string; x: number; y: number } | null>(null);
+  const shownDecos = useMemo(() => (movingDeco ? decorations.map((d) => (d.id === movingDeco.id ? { ...d, x: movingDeco.x, y: movingDeco.y } : d)) : decorations), [decorations, movingDeco]);
   /** A freehand road being clicked out, point by point (finished with a double-click or Enter). */
   const [freeDraft, setFreeDraft] = useState<[number, number][] | null>(null);
   /** While dragging along the selected road: the stretch being marked. */
@@ -197,8 +213,8 @@ export function MapCanvas(props: Props) {
   }, [freeDraft]);
   /** A river or cliff being drawn by hand (map units), until the pointer is let go. */
   const [draft, setDraft] = useState<[number, number][] | null>(null);
-  const live = useRef({ style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads });
-  live.current = { style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads };
+  const live = useRef({ style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit });
+  live.current = { style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit };
 
   /** The waterfalls where rivers go over cliffs, the rivers as drawn (widening up to them) and the cliffs as drawn: made again when the rivers, cliffs or land change. */
   const derived = useRef<{ shapes: RiverShape[]; cliffs: Cliff[]; hidden: Set<string>; land: number; falls: AutoWaterfall[]; rivers: RiverShape[]; art: CliffDrawing[] } | null>(null);
@@ -264,7 +280,7 @@ export function MapCanvas(props: Props) {
     const v = viewRef.current;
     r.draw(
       v,
-      { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads() },
+      { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads(), decorations: { list: l.decos, kmPerUnit: l.kmPerUnit } },
       l.style,
       painting.current,
     );
@@ -339,7 +355,7 @@ export function MapCanvas(props: Props) {
     return () => onSpritesReady(null);
   }, [drawSoon]);
 
-  useEffect(() => drawSoon(), [style, overlay, shownTexts, roads, drawSoon]);
+  useEffect(() => drawSoon(), [style, overlay, shownTexts, roads, shownDecos, drawSoon]);
   // The map's fonts: draw again once they are in.
   useEffect(() => {
     let live = true;
@@ -483,6 +499,21 @@ export function MapCanvas(props: Props) {
       }
       return;
     }
+    if (decoMode) {
+      const inside = p.x >= 0 && p.y >= 0 && p.x <= graph.width && p.y <= graph.height;
+      if (decoTool === 'place') {
+        if (inside) props.onPlaceDeco(p.x, p.y);
+        return;
+      }
+      const id = decorationAt(decorations, p.x, p.y);
+      props.onSelectDeco(id);
+      if (id) {
+        const d = decorations.find((q) => q.id === id)!;
+        (e.currentTarget as Element).setPointerCapture(e.pointerId);
+        drag.current = { kind: 'deco', x: e.clientX, y: e.clientY, vx: 0, vy: 0, id, ox: d.x - p.x, oy: d.y - p.y };
+      }
+      return;
+    }
     if (roadMode) {
       const inside = p.x >= 0 && p.y >= 0 && p.x <= graph.width && p.y <= graph.height;
       if (roadTool === 'select') {
@@ -601,6 +632,9 @@ export function MapCanvas(props: Props) {
     else if (d.kind === 'move-text' && d.id) {
       const p = toMap(e.clientX, e.clientY);
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 3) setMovingText({ id: d.id, x: p.x + (d.ox ?? 0), y: p.y + (d.oy ?? 0) });
+    } else if (d.kind === 'deco' && d.id) {
+      const p = toMap(e.clientX, e.clientY);
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 3) setMovingDeco({ id: d.id, x: p.x + (d.ox ?? 0), y: p.y + (d.oy ?? 0) });
     } else if (d.kind === 'mark' && d.id) {
       const sel = deriveRoads().find((q) => q.id === d.id);
       if (sel) {
@@ -666,6 +700,9 @@ export function MapCanvas(props: Props) {
         props.onAddText(mx, my, pts.map(([x, y]) => [x - mx, y - my]));
       }
       setDraft(null);
+    } else if (d?.kind === 'deco' && movingDeco) {
+      props.onMoveDeco(movingDeco.id, movingDeco.x, movingDeco.y);
+      setMovingDeco(null);
     } else if (d?.kind === 'road' && draft) {
       // A road drawn on polygons: through the middles of the polygons the stroke passes over.
       const points = snapRoad(graph, draft);
@@ -772,11 +809,18 @@ export function MapCanvas(props: Props) {
     ? [...shownIcons.filter((i) => i.entry).map((i) => [i.x, i.y] as [number, number]), ...shownTexts.filter((t) => t.entry).map(underText)].map(([x, y]) => ({ x: view.x + x * view.scale, y: view.y + y * view.scale }))
     : [];
   const panning = tool === 'hand' || space;
-  const showBrush = cursor && !panning && !iconMode && !riverMode && !cliffMode && !roadMode && !textMode && !nodeMode && tool === 'brush' && !error;
+  const showBrush = cursor && !panning && !iconMode && !riverMode && !cliffMode && !roadMode && !decoMode && !textMode && !nodeMode && tool === 'brush' && !error;
   // The selected road (a dashed line along it), the stretch marked on it, and a freehand road being clicked out.
   const selectedRoadArt = roadMode && selectedRoad ? deriveRoads().find((d) => d.id === selectedRoad) : undefined;
   const selectedRoadLine = selectedRoadArt ? selectedRoadArt.line.map(([x, y]) => toScreen([x, y])).join(' ') : null;
   const markShown = marking ?? markedStretch;
+  // The selected decoration: a dashed box around it.
+  const selectedDecoBox = (() => {
+    const d = decoMode && selectedDeco ? shownDecos.find((q) => q.id === selectedDeco) : undefined;
+    if (!d) return null;
+    const b = decorationBox(d);
+    return ([[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]] as [number, number][]).map(toScreen).join(' ');
+  })();
   const markedLine = selectedRoadArt && markShown ? roadLineBetween(selectedRoadArt, markShown.from, markShown.to).map(toScreen).join(' ') : null;
   // The selected text: a dashed line around it.
   const selectedTextLine = (() => {
@@ -789,7 +833,7 @@ export function MapCanvas(props: Props) {
       ref={box}
       className="relative h-full w-full touch-none overflow-hidden select-none"
       style={{
-        cursor: panning ? (drag.current?.kind === 'pan' ? 'grabbing' : 'grab') : roadMode ? (roadTool === 'select' ? 'default' : 'crosshair') : riverMode ? (riverTool === 'select' ? 'default' : 'crosshair') : cliffMode ? (cliffTool === 'select' ? 'default' : 'crosshair') : textMode ? (textTool === 'select' ? (drag.current?.kind === 'move-text' ? 'grabbing' : 'default') : 'text') : nodeMode ? (hoverItem ? 'pointer' : 'default') : iconMode ? (drag.current?.kind === 'icon' ? 'grabbing' : iconTool === 'select' ? 'default' : 'copy') : tool === 'fill' ? 'cell' : showBrush ? 'none' : 'crosshair',
+        cursor: panning ? (drag.current?.kind === 'pan' ? 'grabbing' : 'grab') : decoMode ? (decoTool === 'place' ? 'copy' : drag.current?.kind === 'deco' ? 'grabbing' : 'default') : roadMode ? (roadTool === 'select' ? 'default' : 'crosshair') : riverMode ? (riverTool === 'select' ? 'default' : 'crosshair') : cliffMode ? (cliffTool === 'select' ? 'default' : 'crosshair') : textMode ? (textTool === 'select' ? (drag.current?.kind === 'move-text' ? 'grabbing' : 'default') : 'text') : nodeMode ? (hoverItem ? 'pointer' : 'default') : iconMode ? (drag.current?.kind === 'icon' ? 'grabbing' : iconTool === 'select' ? 'default' : 'copy') : tool === 'fill' ? 'cell' : showBrush ? 'none' : 'crosshair',
       }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -809,6 +853,7 @@ export function MapCanvas(props: Props) {
         {draft && draft.length > 1 && (
           <polyline points={draft.map(([x, y]) => `${(view.x + x * view.scale).toFixed(1)},${(view.y + y * view.scale).toFixed(1)}`).join(' ')} fill="none" stroke="#002657" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" data-testid="river-draft" />
         )}
+        {selectedDecoBox && <polygon points={selectedDecoBox} fill="none" stroke="#002657" strokeWidth={1.5} strokeDasharray="5 4" data-testid="selected-decoration" />}
         {selectedRoadLine && <polyline points={selectedRoadLine} fill="none" stroke="#002657" strokeWidth={1.5} strokeDasharray="5 4" strokeLinecap="round" data-testid="selected-road" />}
         {markedLine && <polyline points={markedLine} fill="none" stroke="#fc3f3f" strokeOpacity={0.55} strokeWidth={7} strokeLinecap="round" strokeLinejoin="round" data-testid="marked-stretch" />}
         {freeDraft && (

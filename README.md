@@ -20,12 +20,13 @@ It is an installable web app (PWA) for Chrome on a computer (Mac or Windows), ho
 | Cliffs | Cliffs run along the borders between polygons, like rivers. **Draw** one by dragging along where it runs (it is moved onto the borders nearest your stroke; the drop is on the right of the way you drag, and a stroke that ends where it began makes a ring). Where the drop faces you, its rock face hangs below the rim; where it faces away, only the rim shows. The face hides what is behind it, and the ground on the high side is raised by the drop. **Select** a cliff to set its drop, turn the drop the other way, or delete it. Undo and redo. |
 | Icons | Drawn in code in an ink style matched to a Nortantis map of Caleb's: mountains, hills, volcanoes and plateaus after the bonus art pack for Nortantis, plants after the FA01-Temperate pack (style references only; no pack art is used). **Place** single icons by hand, one per polygon as in Nortantis (clicking a polygon again rerolls its icon's drawing; another kind replaces it): mountains, hills, volcanoes (sized by their polygon) and plateaus, which shape the ground around them, trees, palms, cacti, shrubs, grass, dunes and reeds, waterfalls, and settlements (farm, village, town, city, walled city, castle, port, ruins), each settlement with its own roof color on the painterly map. **Select** any icon, a biome's plants and the waterfalls on rivers included, to move, resize or delete it; one of the app's own then stays as you leave it. Waterfalls fall toward any of 8 directions, each drawn as seen from that side. Undo and redo. |
 | Roads | **On polygons**: drag along where a road runs; it goes through the middles of the polygons you drag over, where settlements stand, as in Nortantis. **Freehand**: click its points anywhere. Roads are drawn in dashes. Bridges appear where a road crosses a river, a tunnel (with a mouth at each end) where it runs under a mountain or volcano, a mountain pass between rock walls where it runs among mountains, and switchbacks where it goes down a cliff's face. **Select** a road to set any stretch by hand: a bridge over a lake or the sea, a fortified road with walls and towers, or any other kind; drag along it to mark a stretch. Undo and redo. |
+| Decorations | A compass rose, ships (a galleon, a cog, a longship, a sailing boat, each facing east or west) and a scale bar that measures the map in kilometers and miles, drawn in code. **Place** one anywhere on land or sea; **Select** one to move it, resize it, change a ship, or delete it. Undo and redo. |
 | Text | The kinds of text Nortantis has (title, region, mountain range, other mountains, city, lake, river, road), each in its own font, bundled with the app. **Add** text with a click, or drag along a line for text that follows it, then type its words beside the map. **Select** text to move it, change its words (several lines), kind, size and turn, make curved text straight, or delete it. A soft paper-colored edge keeps it readable over icons. Undo and redo. |
 | Nodes | An icon or a piece of text can stand for an entry (a settlement, landmark, feature, info node or group). In **Nodes** mode, click one to link it to a new entry or one that exists, open its entry, or unlink it; small marks show which items are nodes. A node moves and is deleted with its icon or text. |
 | Hover | The polygon under the mouse is outlined. |
 | Entries | A world's second view (**Map** / **Entries** in the header): settlements, nations, cultures, languages, factions, features, landmarks, roads, info nodes, groups and biomes, each with its fields (eras, dates to the day, BC included, kinds you can add to), free write with simple formatting, links to other entries (type [[), a list of what links to it, and a gallery of images with a cover. Search names, text and fields; filter by type and by field. Pages follow the atlas or painterly look, the same as the map. Entries with nodes list them under **On the map**, each with **Show on the map**; settlements, landmarks and features show the biome and elevation at their spot, and the list can be filtered by that elevation. |
 
-Coming next (Stage 8, part 3): decorations (compass rose, scale bar, ships).
+Coming next (Stage 9): peoples and regions (nations, cultures and factions; hand-painted region overlays; the diplomacy web).
 
 ### Map controls
 
@@ -44,6 +45,8 @@ Coming next (Stage 8, part 3): decorations (compass rose, scale bar, ships).
 | Roads mode: on polygons, freehand or select | **On polygons** / **Freehand** / **Select** in the toolbar |
 | Roads mode, freehand: finish, take back a point, drop the road | Double-click or `Enter`, `Backspace`, `Escape` |
 | Roads mode: delete the selected road, let go of it | `Delete` (or `Backspace`), `Escape` |
+| Decorations mode: place or select | **Place** / **Select** in the toolbar |
+| Decorations mode: delete the selected decoration, let go of it | `Delete` (or `Backspace`), `Escape` |
 | Text mode: add or select | **Add** / **Select** in the toolbar |
 | Text mode: delete the selected text, let go of it | `Delete` (or `Backspace`, outside the words box), `Escape` |
 | Nodes mode: let go of the picked item | `Escape` |
@@ -78,10 +81,10 @@ Clearing Chrome's site data for the address deletes the worlds stored there. An 
 ```
 src/
   lib/world/     world shape (records, fields, blobs, map), entry types and fields, format version, export and import files
-  lib/map/       polygons, noisy edges, coastlines, biomes, elevation and terrain, rivers, cliffs, roads, icons, text, nodes, both looks, the painting tools, the map generator
-  lib/map/art/   the icons' drawings, in code (terrain, plants, waterfalls, settlements)
+  lib/map/       polygons, noisy edges, coastlines, biomes, elevation and terrain, rivers, cliffs, roads, icons, text, nodes, decorations, both looks, the painting tools, the map generator
+  lib/map/art/   the icons' and decorations' drawings, in code (terrain, plants, waterfalls, settlements, compass rose, ships, scale bar)
   lib/           browser storage (IndexedDB), app state and autosave
-  map/           map setup (open water or generated, with a preview), map editor, map canvas, biome, rivers, cliffs, roads, icons, text and nodes panels
+  map/           map setup (open water or generated, with a preview), map editor, map canvas, biome, rivers, cliffs, roads, icons, text, decorations and nodes panels
   entries/       the Entries view: list, search and filters, entry pages, free write, field editors, images
   pages/         Home (the world list), World
   components/    app frame, dialogs, shared pieces

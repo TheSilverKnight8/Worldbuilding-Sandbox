@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useLocation, useNavigate } from 'react-router';
 import { Hand, Layers, Maximize, PaintBucket, Paintbrush, Redo2, Undo2 } from 'lucide-react';
 import { Input, Kbd, Segmented, cx } from '../components/ui';
-import { addEntry, emitMap, getMap, getMapVersion, mapEdited, setCliffs, setPlacedIcons, setRivers, setRoads, setTexts } from '../lib/store';
+import { addEntry, emitMap, getMap, getMapVersion, mapEdited, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts } from '../lib/store';
+import { defaultDecorationSize } from '../lib/map/decorations';
+import { DecorationsPanel, type DecoSettings } from './DecorationsPanel';
 import { NoisyEdges } from '../lib/map/noisy';
 import { roadDrawings, roadRun, withStretch } from '../lib/map/roads';
 import { RoadsPanel } from './RoadsPanel';
@@ -20,18 +22,18 @@ import { cliffLength } from '../lib/map/cliffs';
 import { defaultRiverWidth, riverLength } from '../lib/map/rivers';
 import { DEFAULT_ROOF, ELEVATION_MAX, KINDS, SIZED_BY_POLYGON, footOffset, iconCell, polygonScale } from '../lib/map/terrain';
 import { placedToPlacement } from '../lib/map/scene';
-import type { Cliff, IconKind, MapInfo, MapText, PlacedIcon, River, Road, RoadKind, TextKind, WorldDoc } from '../lib/world/types';
+import type { Cliff, Decoration, IconKind, MapInfo, MapText, PlacedIcon, River, Road, RoadKind, TextKind, WorldDoc } from '../lib/world/types';
 import { TEXT_STYLES } from '../lib/map/text';
 import { TextPanel } from './TextPanel';
 import { BiomePanel } from './BiomePanel';
 import { IconsPanel, type IconSettings } from './IconsPanel';
 import { CliffsPanel } from './CliffsPanel';
-import { MapCanvas, type CliffTool, type Hover, type IconTool, type MapCanvasHandle, type RiverTool, type RoadTool, type TextTool, type Tool } from './MapCanvas';
+import { MapCanvas, type CliffTool, type DecoTool, type Hover, type IconTool, type MapCanvasHandle, type RiverTool, type RoadTool, type TextTool, type Tool } from './MapCanvas';
 import { RiversPanel } from './RiversPanel';
 
-type Mode = PaintMode | 'rivers' | 'cliffs' | 'roads' | 'icons' | 'text' | 'nodes';
+type Mode = PaintMode | 'rivers' | 'cliffs' | 'roads' | 'icons' | 'text' | 'decorations' | 'nodes';
 /** Modes where clicks on the map draw, place or select instead of painting. */
-const clicking = (m: Mode) => m === 'icons' || m === 'rivers' || m === 'cliffs' || m === 'roads' || m === 'text' || m === 'nodes';
+const clicking = (m: Mode) => m === 'icons' || m === 'rivers' || m === 'cliffs' || m === 'roads' || m === 'text' || m === 'decorations' || m === 'nodes';
 
 const km = (n: number) => `${Math.round(n).toLocaleString()} km`;
 /** A size in km: whole km above 10, one decimal below. */
@@ -238,6 +240,70 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
     setSelectedRiver(null);
   }, [selectedRiver, map.rivers, changeRivers]);
   const riverLengthKm = river ? riverLength(graph, river) * kmPerUnit : 0;
+
+  // ------------------------------------------------------------ decorations (Stage 8)
+
+  const [decoTool, setDecoTool] = useState<DecoTool>('place');
+  const [selectedDeco, setSelectedDeco] = useState<string | null>(null);
+  const [decoSettings, setDecoSettings] = useState<DecoSettings>(() => ({
+    kind: 'compass',
+    sizeKm: {
+      compass: Math.round(defaultDecorationSize('compass', graph.spacing, map.width) * kmPerUnit),
+      ship: Math.round(defaultDecorationSize('ship', graph.spacing, map.width) * kmPerUnit),
+      scale: Math.round(defaultDecorationSize('scale', graph.spacing, map.width) * kmPerUnit),
+    },
+    variant: 0,
+    mirror: false,
+  }));
+  const deco = selectedDeco ? (map.decorations.find((d) => d.id === selectedDeco) ?? null) : null;
+  useEffect(() => {
+    if (selectedDeco && !deco) setSelectedDeco(null);
+  }, [selectedDeco, deco]);
+  useEffect(() => {
+    if (mode !== 'decorations') setSelectedDeco(null);
+  }, [mode]);
+  /** Changes the decorations and adds the change to the undo history. */
+  const changeDecorations = useCallback(
+    (next: Decoration[], key?: string) => {
+      const before = map.decorations;
+      setDecorations(next);
+      painter.push({ undo: () => setDecorations(before), redo: () => setDecorations(next), key });
+    },
+    [map.decorations, painter],
+  );
+  const placeDeco = useCallback(
+    (x: number, y: number) => {
+      const k = decoSettings.kind;
+      const d: Decoration = { id: newId(), kind: k, x, y, size: Math.max(0.01, decoSettings.sizeKm[k] / kmPerUnit) };
+      if (k === 'ship') {
+        d.variant = decoSettings.variant;
+        if (decoSettings.mirror) d.mirror = true;
+      }
+      changeDecorations([...map.decorations, d]);
+      setSelectedDeco(d.id);
+    },
+    [decoSettings, kmPerUnit, map.decorations, changeDecorations],
+  );
+  const patchDeco = useCallback(
+    (patch: Partial<Decoration>, key?: string) => {
+      if (!deco) return;
+      changeDecorations(
+        map.decorations.map((d) => {
+          if (d.id !== deco.id) return d;
+          const n = { ...d, ...patch };
+          if (!n.mirror) delete n.mirror;
+          return n;
+        }),
+        key,
+      );
+    },
+    [deco, map.decorations, changeDecorations],
+  );
+  const deleteDeco = useCallback(() => {
+    if (!selectedDeco) return;
+    changeDecorations(map.decorations.filter((d) => d.id !== selectedDeco));
+    setSelectedDeco(null);
+  }, [selectedDeco, map.decorations, changeDecorations]);
 
   // ------------------------------------------------------------ roads (Stage 8)
 
@@ -465,6 +531,9 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
       } else if (mode === 'roads' && roadTool === 'select' && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
         deleteRoad();
+      } else if (mode === 'decorations' && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        deleteDeco();
       } else if (mode === 'text' && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
         deleteText();
@@ -473,6 +542,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
         setSelectedRiver(null);
         setSelectedCliff(null);
         setSelectedRoad(null);
+        setSelectedDeco(null);
         setSelectedText(null);
         setSelectedNode(null);
       }
@@ -487,7 +557,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [painter, mode, deleteSelected, deleteRiver, deleteCliff, deleteRoad, roadTool, deleteText, active]);
+  }, [painter, mode, deleteSelected, deleteRiver, deleteCliff, deleteRoad, roadTool, deleteDeco, deleteText, active]);
 
   // Fill has nothing to do in Elevation mode.
   useEffect(() => {
@@ -516,6 +586,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
               { value: 'roads', label: 'Roads' },
               { value: 'icons', label: 'Icons' },
               { value: 'text', label: 'Text' },
+              { value: 'decorations', label: 'Decorations' },
               { value: 'nodes', label: 'Nodes' },
             ]}
           />
@@ -573,6 +644,19 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 ]}
               />
               <span className="text-sm text-muted">{riverTool === 'draw' ? 'Drag from the source to the mouth.' : riverTool === 'route' ? 'Click where the river starts.' : 'Click a river to select it.'}</span>
+            </>
+          ) : mode === 'decorations' ? (
+            <>
+              <Segmented<DecoTool>
+                value={decoTool}
+                onChange={setDecoTool}
+                size="sm"
+                options={[
+                  { value: 'place', label: 'Place', title: 'Click anywhere to place the decoration chosen beside the map' },
+                  { value: 'select', label: 'Select', title: 'Click a decoration to select it; drag it to move it' },
+                ]}
+              />
+              <span className="text-sm text-muted">{decoTool === 'place' ? 'Click to place it.' : 'Click a decoration; drag to move it.'}</span>
             </>
           ) : mode === 'roads' ? (
             <>
@@ -703,6 +787,14 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
             onAddRoad={addRoad}
             onSelectRoad={setSelectedRoad}
             onMarkStretch={setMarkedStretch}
+            decorations={map.decorations}
+            decoMode={mode === 'decorations'}
+            decoTool={decoTool}
+            selectedDeco={selectedDeco}
+            kmPerUnit={kmPerUnit}
+            onPlaceDeco={placeDeco}
+            onSelectDeco={setSelectedDeco}
+            onMoveDeco={(id, x, y) => changeDecorations(map.decorations.map((d) => (d.id === id ? { ...d, x, y } : d)))}
             textMode={mode === 'text'}
             textTool={textTool}
             selectedText={selectedText}
@@ -798,6 +890,17 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
           onFlip={() => river && changeRivers(map.rivers.map((r) => (r.id === river.id ? { ...r, vertices: [...r.vertices].reverse() } : r)))}
           onDelete={deleteRiver}
           onDeselect={() => setSelectedRiver(null)}
+        />
+      ) : mode === 'decorations' ? (
+        <DecorationsPanel
+          tool={decoTool}
+          settings={decoSettings}
+          onSettings={setDecoSettings}
+          selected={deco}
+          kmPerUnit={kmPerUnit}
+          onChange={patchDeco}
+          onDelete={deleteDeco}
+          onDeselect={() => setSelectedDeco(null)}
         />
       ) : mode === 'roads' ? (
         <RoadsPanel

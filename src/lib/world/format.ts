@@ -1,4 +1,4 @@
-import { ICON_KINDS, RECORD_KINDS, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type River, type Road, type RoadKind, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
+import { ICON_KINDS, RECORD_KINDS, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type River, type Road, type RoadKind, type Decoration, type DecorationKind, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
 
 // Every world carries a format version, both in this browser's storage and in an
 // exported file. When the shape of a world changes, FORMAT_VERSION goes up and
@@ -20,9 +20,10 @@ import { ICON_KINDS, RECORD_KINDS, type Cliff, type MapText, type TextKind, type
 //   9  Stage 8: map text (MapInfo.texts), settlement icons and their roof colors, and nodes
 //      (an icon or text linked to an entry by its ID).
 //  10  Stage 8: roads (MapInfo.roads).
+//  11  Stage 8: decorations (MapInfo.decorations): compass roses, ships, scale bars.
 
 export const FORMAT = 'worldbuilding-sandbox-world';
-export const FORMAT_VERSION = 10;
+export const FORMAT_VERSION = 11;
 
 /** The file extension for exported worlds. They are JSON text. */
 export const FILE_SUFFIX = '.world.json';
@@ -72,6 +73,8 @@ function upgrade(raw: Record<string, unknown>, from: number): Record<string, unk
   if (from < 9 && o.map) o = { ...o, map: { ...rec(o.map), texts: [] } };
   // 9 -> 10: no roads yet.
   if (from < 10 && o.map) o = { ...o, map: { ...rec(o.map), roads: [] } };
+  // 10 -> 11: no decorations yet.
+  if (from < 11 && o.map) o = { ...o, map: { ...rec(o.map), decorations: [] } };
   return o;
 }
 
@@ -128,7 +131,29 @@ function readMap(v: unknown): MapInfo | null {
     cliffs: readCliffs(m.cliffs),
     texts: readTexts(m.texts),
     roads: readRoads(m.roads, m.width, m.height),
+    decorations: readDecorations(m.decorations),
   };
+}
+
+const DECORATION_KINDS = new Set<string>(['compass', 'ship', 'scale']);
+
+/** Decorations that make sense: an ID, a known kind, a place and a size; a ship's drawing and mirroring where given. */
+function readDecorations(v: unknown): Decoration[] {
+  if (!Array.isArray(v)) return [];
+  const out: Decoration[] = [];
+  const ids = new Set<string>();
+  for (const item of v.slice(0, 2000)) {
+    const r = rec(item);
+    if (!isStr(r.id) || ids.has(r.id) || !isStr(r.kind) || !DECORATION_KINDS.has(r.kind) || !isNum(r.x) || !isNum(r.y) || !isPos(r.size)) continue;
+    ids.add(r.id);
+    const d: Decoration = { id: r.id, kind: r.kind as DecorationKind, x: r.x, y: r.y, size: r.size };
+    if (d.kind === 'ship') {
+      d.variant = Number.isInteger(r.variant) && (r.variant as number) >= 0 && (r.variant as number) < 4 ? (r.variant as number) : 0;
+      if (r.mirror === true) d.mirror = true;
+    }
+    out.push(d);
+  }
+  return out;
 }
 
 const ROAD_KINDS = new Set<string>(['road', 'bridge', 'pass', 'tunnel', 'walled']);

@@ -107,6 +107,26 @@ export interface MapInfo {
   texts: MapText[];
   /** Roads (Stage 8), through polygon middles or drawn freehand. */
   roads: Road[];
+  /** Decorations (Stage 8): compass roses, ships and scale bars, placed anywhere, drawn in the order listed. */
+  decorations: Decoration[];
+}
+
+/** The decorations (Caleb: a compass rose, ships and a scale bar). */
+export type DecorationKind = 'compass' | 'ship' | 'scale';
+
+/** A decoration placed on the map (Stage 8): anywhere, at any size. */
+export interface Decoration {
+  id: string;
+  kind: DecorationKind;
+  /** Its middle, in map units. */
+  x: number;
+  y: number;
+  /** Its width in map units (a scale bar: the longest it may be; it shows the round distance within that). */
+  size: number;
+  /** A ship: which drawing (0 galleon, 1 cog, 2 longship, 3 sailing boat). */
+  variant?: number;
+  /** A ship: mirrored, facing west. */
+  mirror?: boolean;
 }
 
 /** What a stretch of road is (Stage 8). Bridges, passes and tunnels are worked out from the map; a stretch can be set to any kind by hand. */
