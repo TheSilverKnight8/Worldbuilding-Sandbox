@@ -16,7 +16,8 @@ import { MapRenderer, type MapStyle, type View } from '../lib/map/render';
 import { computeHeights } from '../lib/map/terrain';
 import { loadMapFonts, measureContext, textAt, textOutline } from '../lib/map/text';
 import type { NodeTarget } from '../lib/map/nodes';
-import type { Cliff, MapText, PlacedIcon, River } from '../lib/world/types';
+import type { Cliff, MapText, PlacedIcon, River, Road } from '../lib/world/types';
+import { nearRoads, roadAt, roadDrawings, roadLineBetween, roadPosition, snapRoad, type RoadDrawing } from '../lib/map/roads';
 
 export type Tool = 'brush' | 'fill' | 'hand';
 /** In Icons mode: place new icons, or select any icon (the app's own ones included). */
@@ -25,6 +26,8 @@ export type IconTool = 'place' | 'select';
 export type RiverTool = 'draw' | 'route' | 'select';
 /** In Cliffs mode: draw a cliff along borders, or select one. */
 export type CliffTool = 'draw' | 'select';
+/** In Roads mode: drag a road through polygon middles, click its points freehand, or select one (and mark a stretch of it). */
+export type RoadTool = 'polygons' | 'freehand' | 'select';
 /** In Text mode: add text (a click: straight; a drag: along the line dragged), or select and move it. */
 export type TextTool = 'add' | 'select';
 
@@ -76,7 +79,17 @@ interface Props {
   /** A new cliff: its chain of polygon corners, the drop on its right. */
   onAddCliff: (vertices: number[]) => void;
   onSelectCliff: (id: string | null) => void;
+  /** Roads mode: clicks draw and select roads instead of painting. */
+  roadMode: boolean;
+  roadTool: RoadTool;
+  selectedRoad: string | null;
+  /** A stretch of the selected road marked by dragging along it (how far along its points). */
+  markedStretch: { from: number; to: number } | null;
+  onAddRoad: (points: [number, number][]) => void;
+  onSelectRoad: (id: string | null) => void;
+  onMarkStretch: (stretch: { from: number; to: number } | null) => void;
   texts: MapText[];
+  roads: Road[];
   /** Text mode: clicks add, select and move text instead of painting. */
   textMode: boolean;
   textTool: TextTool;
@@ -113,7 +126,7 @@ export { placedToPlacement };
 
 /** The map on screen, in the atlas or painterly look. */
 export function MapCanvas(props: Props) {
-  const { handle, graph, seed, style, looks, placed, hiddenAuto, overlay, iconMode, iconTool, rivers, riverMode, riverTool, selectedRiver, cliffs, cliffMode, cliffTool, selectedCliff, texts, textMode, textTool, selectedText, nodeMode, selectedNode, selectedIcon, brush, tool, painter, onHover, onPick, onZoom } = props;
+  const { handle, graph, seed, style, looks, placed, hiddenAuto, overlay, iconMode, iconTool, rivers, riverMode, riverTool, selectedRiver, cliffs, cliffMode, cliffTool, selectedCliff, texts, roads, roadMode, roadTool, selectedRoad, markedStretch, textMode, textTool, selectedText, nodeMode, selectedNode, selectedIcon, brush, tool, painter, onHover, onPick, onZoom } = props;
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const renderer = useRef<MapRenderer | null>(null);
@@ -126,7 +139,7 @@ export function MapCanvas(props: Props) {
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [hoverCell, setHoverCell] = useState(-1);
   const [space, setSpace] = useState(false);
-  const drag = useRef<{ kind: 'pan' | 'paint' | 'icon' | 'river' | 'cliff' | 'text' | 'move-text'; x: number; y: number; vx: number; vy: number; id?: string; ox?: number; oy?: number } | null>(null);
+  const drag = useRef<{ kind: 'pan' | 'paint' | 'icon' | 'river' | 'cliff' | 'text' | 'move-text' | 'road' | 'mark'; x: number; y: number; vx: number; vy: number; id?: string; ox?: number; oy?: number } | null>(null);
   /** While an icon is dragged: its new position (committed when the drag ends). */
   const [moving, setMoving] = useState<{ id: string; x: number; y: number } | null>(null);
   /** Nodes mode: the icon or text under the cursor. */
@@ -153,10 +166,39 @@ export function MapCanvas(props: Props) {
   const shownIcons = useMemo(() => (moving ? placed.map((i) => (i.id === moving.id ? { ...i, x: moving.x, y: moving.y } : i)) : placed), [placed, moving]);
   const hidden = useMemo(() => new Set(hiddenAuto), [hiddenAuto]);
   const shapes = useMemo(() => riverShapes(rivers, graph, noisy), [rivers, graph, noisy]);
+  /** A freehand road being clicked out, point by point (finished with a double-click or Enter). */
+  const [freeDraft, setFreeDraft] = useState<[number, number][] | null>(null);
+  /** While dragging along the selected road: the stretch being marked. */
+  const [marking, setMarking] = useState<{ from: number; to: number } | null>(null);
+  useEffect(() => {
+    if (!roadMode || roadTool !== 'freehand') setFreeDraft(null);
+  }, [roadMode, roadTool]);
+  /** Finishes the freehand road being clicked out (two points at least). */
+  const finishFreehand = () => {
+    if (freeDraft && freeDraft.length >= 2) props.onAddRoad(freeDraft);
+    setFreeDraft(null);
+  };
+  const finishRef = useRef(finishFreehand);
+  finishRef.current = finishFreehand;
+  // Freehand: Enter finishes the road, Escape drops it, Backspace takes back the last point.
+  useEffect(() => {
+    if (!freeDraft) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === 'Enter') finishRef.current();
+      else if (e.key === 'Escape') setFreeDraft(null);
+      else if (e.key === 'Backspace' || e.key === 'Delete') {
+        e.preventDefault();
+        setFreeDraft((pts) => (pts && pts.length > 1 ? pts.slice(0, -1) : null));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [freeDraft]);
   /** A river or cliff being drawn by hand (map units), until the pointer is let go. */
   const [draft, setDraft] = useState<[number, number][] | null>(null);
-  const live = useRef({ style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts });
-  live.current = { style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts };
+  const live = useRef({ style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads });
+  live.current = { style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads };
 
   /** The waterfalls where rivers go over cliffs, the rivers as drawn (widening up to them) and the cliffs as drawn: made again when the rivers, cliffs or land change. */
   const derived = useRef<{ shapes: RiverShape[]; cliffs: Cliff[]; hidden: Set<string>; land: number; falls: AutoWaterfall[]; rivers: RiverShape[]; art: CliffDrawing[] } | null>(null);
@@ -172,20 +214,39 @@ export function MapCanvas(props: Props) {
     return next;
   }, [graph, noisy]);
 
+  /** The roads as drawn: made again when the roads, or what they cross (icons, rivers, cliffs, land), change. */
+  const roadsDerived = useRef<{ roads: Road[]; placed: PlacedIcon[]; rivers: RiverShape[]; cliffs: Cliff[]; land: number; art: RoadDrawing[] } | null>(null);
+  const deriveRoads = useCallback(() => {
+    const map = getMap();
+    const l = live.current;
+    const d = roadsDerived.current;
+    const rivers = derive().rivers;
+    if (d && d.roads === l.roads && d.placed === l.placed && d.rivers === rivers && d.cliffs === l.cliffs && d.land === landTick.current) return d.art;
+    const art = map && l.roads.length ? roadDrawings(l.roads, graph, noisy, map.land, l.placed.map(placedToPlacement), rivers, l.cliffs) : [];
+    roadsDerived.current = { roads: l.roads, placed: l.placed, rivers, cliffs: l.cliffs, land: landTick.current, art };
+    return art;
+  }, [graph, noisy, derive]);
+
   /** What the icon list was last made from. */
-  const builtFrom = useRef<{ placed: PlacedIcon[]; hidden: Set<string>; shapes: RiverShape[]; cliffs: Cliff[] } | null>(null);
+  const builtFrom = useRef<{ placed: PlacedIcon[]; hidden: Set<string>; shapes: RiverShape[]; cliffs: Cliff[]; roads: RoadDrawing[] } | null>(null);
   /** The icons as the map draws them, back to front: made again when anything they depend on has changed. */
   const buildIcons = useCallback(() => {
     const map = getMap();
     const l = live.current;
     const b = builtFrom.current;
-    if (!map || (!iconsStale.current && b && b.placed === l.placed && b.hidden === l.hidden && b.shapes === l.shapes && b.cliffs === l.cliffs)) return icons.current;
-    const all = mapIcons(map.graph, map.land, map.biome, l.looks, seed, l.placed, l.hidden, l.shapes, l.cliffs, derive().falls);
+    const roadArt = deriveRoads();
+    if (!map || (!iconsStale.current && b && b.placed === l.placed && b.hidden === l.hidden && b.shapes === l.shapes && b.cliffs === l.cliffs && b.roads === roadArt)) return icons.current;
+    let all = mapIcons(map.graph, map.land, map.biome, l.looks, seed, l.placed, l.hidden, l.shapes, l.cliffs, derive().falls);
+    // A biome's plants are kept off the roads.
+    if (roadArt.length) {
+      const near = nearRoads(roadArt, graph.spacing);
+      all = all.filter((p) => !(p.auto?.startsWith('p') && near(p.x, p.y)));
+    }
     icons.current = all;
     iconsStale.current = false;
-    builtFrom.current = { placed: l.placed, hidden: l.hidden, shapes: l.shapes, cliffs: l.cliffs };
+    builtFrom.current = { placed: l.placed, hidden: l.hidden, shapes: l.shapes, cliffs: l.cliffs, roads: roadArt };
     return all;
-  }, [seed, derive]);
+  }, [seed, derive, deriveRoads, graph]);
 
   const draw = useCallback(() => {
     const r = renderer.current;
@@ -203,12 +264,12 @@ export function MapCanvas(props: Props) {
     const v = viewRef.current;
     r.draw(
       v,
-      { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts },
+      { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads() },
       l.style,
       painting.current,
     );
     setDrawn(v);
-  }, [noisy, buildIcons, derive]);
+  }, [noisy, buildIcons, derive, deriveRoads]);
 
   /** Draws on the next animation frame (painting). */
   const drawSoon = useCallback(() => {
@@ -278,7 +339,7 @@ export function MapCanvas(props: Props) {
     return () => onSpritesReady(null);
   }, [drawSoon]);
 
-  useEffect(() => drawSoon(), [style, overlay, shownTexts, drawSoon]);
+  useEffect(() => drawSoon(), [style, overlay, shownTexts, roads, drawSoon]);
   // The map's fonts: draw again once they are in.
   useEffect(() => {
     let live = true;
@@ -422,6 +483,34 @@ export function MapCanvas(props: Props) {
       }
       return;
     }
+    if (roadMode) {
+      const inside = p.x >= 0 && p.y >= 0 && p.x <= graph.width && p.y <= graph.height;
+      if (roadTool === 'select') {
+        const art = deriveRoads();
+        const tol = 7 / viewRef.current.scale;
+        const sel = selectedRoad ? art.find((d) => d.id === selectedRoad) : undefined;
+        if (sel && roadAt([sel], p.x, p.y, tol)) {
+          // Dragging along the selected road marks a stretch of it.
+          const s = roadPosition(sel, p.x, p.y);
+          (e.currentTarget as Element).setPointerCapture(e.pointerId);
+          drag.current = { kind: 'mark', x: e.clientX, y: e.clientY, vx: s, vy: s, id: sel.id };
+          setMarking({ from: s, to: s });
+        } else {
+          props.onSelectRoad(roadAt(art, p.x, p.y, tol));
+          props.onMarkStretch(null);
+        }
+      } else if (roadTool === 'polygons' && inside) {
+        (e.currentTarget as Element).setPointerCapture(e.pointerId);
+        drag.current = { kind: 'road', x: e.clientX, y: e.clientY, vx: 0, vy: 0 };
+        setDraft([[p.x, p.y]]);
+      } else if (roadTool === 'freehand' && inside)
+        setFreeDraft((pts) => {
+          const q = pts ?? [];
+          const last = q[q.length - 1];
+          return last && Math.hypot(last[0] - p.x, last[1] - p.y) < graph.spacing * 0.3 ? q : [...q, [p.x, p.y]];
+        });
+      return;
+    }
     if (nodeMode) {
       const t = itemAt(p.x, p.y);
       if (t && t.kind === 'icon' && !t.placed && t.hit) {
@@ -512,7 +601,13 @@ export function MapCanvas(props: Props) {
     else if (d.kind === 'move-text' && d.id) {
       const p = toMap(e.clientX, e.clientY);
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 3) setMovingText({ id: d.id, x: p.x + (d.ox ?? 0), y: p.y + (d.oy ?? 0) });
-    } else if (d.kind === 'river' || d.kind === 'cliff' || d.kind === 'text') {
+    } else if (d.kind === 'mark' && d.id) {
+      const sel = deriveRoads().find((q) => q.id === d.id);
+      if (sel) {
+        const p = toMap(e.clientX, e.clientY);
+        setMarking({ from: d.vx, to: roadPosition(sel, p.x, p.y) });
+      }
+    } else if (d.kind === 'river' || d.kind === 'cliff' || d.kind === 'text' || d.kind === 'road') {
       const p = toMap(e.clientX, e.clientY);
       setDraft((pts) => {
         if (!pts) return pts;
@@ -571,6 +666,16 @@ export function MapCanvas(props: Props) {
         props.onAddText(mx, my, pts.map(([x, y]) => [x - mx, y - my]));
       }
       setDraft(null);
+    } else if (d?.kind === 'road' && draft) {
+      // A road drawn on polygons: through the middles of the polygons the stroke passes over.
+      const points = snapRoad(graph, draft);
+      if (points) props.onAddRoad(points);
+      setDraft(null);
+    } else if (d?.kind === 'mark') {
+      // A stretch marked along the selected road; a click (no stretch) just keeps it selected.
+      if (marking && Math.abs(marking.to - marking.from) >= graph.spacing * 0.6) props.onMarkStretch({ from: Math.min(marking.from, marking.to), to: Math.max(marking.from, marking.to) });
+      else props.onMarkStretch(null);
+      setMarking(null);
     } else if (d?.kind === 'cliff' && draft) {
       // A cliff drawn by hand: moved onto the borders nearest the stroke, the drop on its right.
       let length = 0;
@@ -667,7 +772,12 @@ export function MapCanvas(props: Props) {
     ? [...shownIcons.filter((i) => i.entry).map((i) => [i.x, i.y] as [number, number]), ...shownTexts.filter((t) => t.entry).map(underText)].map(([x, y]) => ({ x: view.x + x * view.scale, y: view.y + y * view.scale }))
     : [];
   const panning = tool === 'hand' || space;
-  const showBrush = cursor && !panning && !iconMode && !riverMode && !cliffMode && !textMode && !nodeMode && tool === 'brush' && !error;
+  const showBrush = cursor && !panning && !iconMode && !riverMode && !cliffMode && !roadMode && !textMode && !nodeMode && tool === 'brush' && !error;
+  // The selected road (a dashed line along it), the stretch marked on it, and a freehand road being clicked out.
+  const selectedRoadArt = roadMode && selectedRoad ? deriveRoads().find((d) => d.id === selectedRoad) : undefined;
+  const selectedRoadLine = selectedRoadArt ? selectedRoadArt.line.map(([x, y]) => toScreen([x, y])).join(' ') : null;
+  const markShown = marking ?? markedStretch;
+  const markedLine = selectedRoadArt && markShown ? roadLineBetween(selectedRoadArt, markShown.from, markShown.to).map(toScreen).join(' ') : null;
   // The selected text: a dashed line around it.
   const selectedTextLine = (() => {
     const t = selectedText ? shownTexts.find((q) => q.id === selectedText) : undefined;
@@ -679,12 +789,13 @@ export function MapCanvas(props: Props) {
       ref={box}
       className="relative h-full w-full touch-none overflow-hidden select-none"
       style={{
-        cursor: panning ? (drag.current?.kind === 'pan' ? 'grabbing' : 'grab') : riverMode ? (riverTool === 'select' ? 'default' : 'crosshair') : cliffMode ? (cliffTool === 'select' ? 'default' : 'crosshair') : textMode ? (textTool === 'select' ? (drag.current?.kind === 'move-text' ? 'grabbing' : 'default') : 'text') : nodeMode ? (hoverItem ? 'pointer' : 'default') : iconMode ? (drag.current?.kind === 'icon' ? 'grabbing' : iconTool === 'select' ? 'default' : 'copy') : tool === 'fill' ? 'cell' : showBrush ? 'none' : 'crosshair',
+        cursor: panning ? (drag.current?.kind === 'pan' ? 'grabbing' : 'grab') : roadMode ? (roadTool === 'select' ? 'default' : 'crosshair') : riverMode ? (riverTool === 'select' ? 'default' : 'crosshair') : cliffMode ? (cliffTool === 'select' ? 'default' : 'crosshair') : textMode ? (textTool === 'select' ? (drag.current?.kind === 'move-text' ? 'grabbing' : 'default') : 'text') : nodeMode ? (hoverItem ? 'pointer' : 'default') : iconMode ? (drag.current?.kind === 'icon' ? 'grabbing' : iconTool === 'select' ? 'default' : 'copy') : tool === 'fill' ? 'cell' : showBrush ? 'none' : 'crosshair',
       }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onDoubleClick={() => finishFreehand()}
       onPointerLeave={() => {
         setCursor(null);
         setHoverCell(-1);
@@ -697,6 +808,17 @@ export function MapCanvas(props: Props) {
         {hoverOutline && <polygon points={hoverOutline} fill="none" stroke="#fc3f3f" strokeWidth={1.6} strokeLinejoin="round" data-testid="hover-cell" />}
         {draft && draft.length > 1 && (
           <polyline points={draft.map(([x, y]) => `${(view.x + x * view.scale).toFixed(1)},${(view.y + y * view.scale).toFixed(1)}`).join(' ')} fill="none" stroke="#002657" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" data-testid="river-draft" />
+        )}
+        {selectedRoadLine && <polyline points={selectedRoadLine} fill="none" stroke="#002657" strokeWidth={1.5} strokeDasharray="5 4" strokeLinecap="round" data-testid="selected-road" />}
+        {markedLine && <polyline points={markedLine} fill="none" stroke="#fc3f3f" strokeOpacity={0.55} strokeWidth={7} strokeLinecap="round" strokeLinejoin="round" data-testid="marked-stretch" />}
+        {freeDraft && (
+          <>
+            <polyline points={[...freeDraft.map(toScreen), ...(cursor ? [`${cursor.x.toFixed(1)},${cursor.y.toFixed(1)}`] : [])].join(' ')} fill="none" stroke="#002657" strokeWidth={2} strokeDasharray="6 4" strokeLinecap="round" strokeLinejoin="round" data-testid="road-draft" />
+            {freeDraft.map((q, i) => {
+              const [x, y] = toScreen(q).split(',').map(Number);
+              return <circle key={i} cx={x} cy={y} r={4} fill="#fffaf0" stroke="#002657" strokeWidth={1.5} data-testid="road-point" />;
+            })}
+          </>
         )}
         {draftTicks && <path d={draftTicks} fill="none" stroke="#002657" strokeWidth={2} strokeLinecap="round" data-testid="cliff-draft-drop" />}
         {hoverNodeLine && <polygon points={hoverNodeLine} fill="none" stroke="#fc3f3f" strokeWidth={1.5} strokeDasharray="4 3" data-testid="hover-node" />}

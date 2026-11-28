@@ -386,6 +386,15 @@ function faceAlong(c: Cliff, g: Graph, noisy: NoisyEdges) {
   return { ring, pts, run, L, facing, H, hs };
 }
 
+/** Each cliff's rim as drawn and the depth of its face below each point (0 where it does not show), for what crosses it (roads). */
+export function cliffFaces(cliffs: Cliff[], g: Graph, noisy: NoisyEdges): { id: string; pts: Pt[]; hs: number[] }[] {
+  const k = corners(g);
+  return cliffs.filter((c) => c.vertices.length >= 2 && !c.vertices.some((v) => v >= k.count)).map((c) => {
+    const { pts, hs } = faceAlong(c, g, noisy);
+    return { id: c.id, pts, hs };
+  });
+}
+
 /** Draws the cliffs (made into paths once each; see CliffDrawing), with the waterfalls down their faces (`falls`, see cliffWaterfalls). */
 export function cliffDrawings(cliffs: Cliff[], g: Graph, noisy: NoisyEdges, falls: AutoWaterfall[] = []): CliffDrawing[] {
   const k = corners(g);

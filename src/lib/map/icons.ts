@@ -326,6 +326,27 @@ export function iconSprite(kind: IconKind, variant: number, style: IconStyle, px
   return null;
 }
 
+/** Icon outlines at a small size, for asking whether a point is on a drawing (roads under mountains). */
+const outlines = new Map<string, { data: Uint8ClampedArray; cw: number; ch: number; ax: number; ay: number; w: number }>();
+
+/** Whether map point (x, y) is inside the drawn outline of icon `p` (its mask, as the atlas uses to hide what is behind it). */
+export function insideIcon(p: { set: IconKind; variant: number; size: number; x: number; y: number; angle?: number; color?: string }, x: number, y: number) {
+  const look = placementLook(p);
+  const key = `${p.set}|${p.variant}|${look.dir ?? ''}`;
+  let o = outlines.get(key);
+  if (!o) {
+    const s = makeSprite(p.set, p.variant, 'atlas', 128, look);
+    const m = s.mask!;
+    o = { data: m.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, m.width, m.height).data, cw: m.width, ch: m.height, ax: s.ax, ay: s.ay, w: s.w };
+    outlines.set(key, o);
+  }
+  const k = o.w / p.size;
+  const ix = Math.floor(o.ax + (x - p.x) * k);
+  const iy = Math.floor(o.ay + (y - p.y) * k);
+  if (ix < 0 || iy < 0 || ix >= o.cw || iy >= o.ch) return false;
+  return o.data[(iy * o.cw + ix) * 4 + 3] > 128;
+}
+
 // ------------------------------------------------------------------ placements
 
 export interface Placement {

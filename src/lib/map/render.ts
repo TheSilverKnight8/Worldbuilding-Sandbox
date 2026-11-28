@@ -7,6 +7,7 @@ import type { NoisyEdges } from './noisy';
 import type { RiverShape } from './rivers';
 import { HATCH_TIERS, type CliffDrawing } from './cliffs';
 import { drawTexts } from './text';
+import type { RoadDrawing } from './roads';
 import type { MapText } from '../world/types';
 import { PAPER_TILE_PIXELS, PAPER_TILE_UNITS, paperTexture } from './paper';
 
@@ -57,6 +58,11 @@ const ATLAS_TEXT = { ink: '#2a241c', edge: 'rgba(240, 228, 200, 0.42)' };
 const PAINTERLY_TEXT = { ink: '#2e2618', edge: 'rgba(250, 240, 215, 0.55)' };
 
 export const PAINTERLY = {
+  /** Roads: the line, a bridge's deck and a fortified road's stone. */
+  road: '#6a4428',
+  roadInk: '#4a3826',
+  bridge: '#dccdb0',
+  ledge: '#cdbf9c',
   /** A cliff's rock face, darker toward its rim, and its ink. */
   cliffFace: '#b3a383',
   cliffShade: 'rgba(62, 52, 38, 0.2)',
@@ -101,6 +107,8 @@ export interface Scene {
   cliffs: CliffDrawing[];
   /** Text on the map (Stage 8), drawn over everything else. */
   texts?: MapText[];
+  /** Roads (Stage 8), as drawn. */
+  roads?: RoadDrawing[];
   noisy: NoisyEdges;
 }
 
@@ -218,6 +226,13 @@ export class MapRenderer {
       ctx.save();
       ctx.clip(land, 'evenodd');
       this.drawRivers(ctx, view, dpr, scene, style);
+      ctx.restore();
+    }
+
+    if (scene.roads?.length) {
+      ctx.save();
+      ctx.clip(rect);
+      this.drawRoads(ctx, view, dpr, scene, style);
       ctx.restore();
     }
 
@@ -625,6 +640,213 @@ export class MapRenderer {
     ctx.restore();
   }
 
+  /** Fills (or strokes) a shape as the land looks: on the atlas the paper under the land's tint, on the painterly map in `color`. */
+  private asLand(ctx: CanvasRenderingContext2D, style: MapStyle, color: string, draw: (paint: string | CanvasPattern) => void) {
+    if (style === 'atlas') {
+      draw(this.paper(ctx));
+      ctx.globalCompositeOperation = 'multiply';
+      draw(ATLAS.land);
+      ctx.globalCompositeOperation = 'source-over';
+    } else draw(color);
+  }
+
+  /** The roads that are on the screen. */
+  private shownRoads(view: View, dpr: number, scene: Scene) {
+    const s = view.scale * dpr;
+    const x0 = -view.x / view.scale;
+    const y0 = -view.y / view.scale;
+    const x1 = x0 + this.canvas.width / s;
+    const y1 = y0 + this.canvas.height / s;
+    return (scene.roads ?? []).filter((d) => !(d.box[2] < x0 || d.box[3] < y0 || d.box[0] > x1 || d.box[1] > y1));
+  }
+
+  /** A road's line: dashes (Caleb's pick from the samples). */
+  private roadLine(ctx: CanvasRenderingContext2D, pts: [number, number][], s: number, sp: number) {
+    const q = new Path2D();
+    q.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) q.lineTo(pts[i][0], pts[i][1]);
+    ctx.lineCap = 'butt';
+    ctx.lineWidth = Math.max(sp * 0.085, 1 / s);
+    ctx.setLineDash([sp * 0.42, sp * 0.26]);
+    ctx.stroke(q);
+    ctx.setLineDash([]);
+  }
+
+  /**
+   * Roads (Stage 8), over the rivers and under the icons: a pass's rock walls and a fortified
+   * road's built walls, the road's line (not over water, not in a tunnel), and bridges over
+   * rivers and other water.
+   */
+  private drawRoads(ctx: CanvasRenderingContext2D, view: View, dpr: number, scene: Scene, style: MapStyle) {
+    const s = view.scale * dpr;
+    const sp = scene.graph.spacing;
+    const thin = 0.6 / s;
+    const ink = style === 'atlas' ? ATLAS.ink : PAINTERLY.roadInk;
+    const line = style === 'atlas' ? ATLAS.ink : PAINTERLY.road;
+    ctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
+    ctx.lineJoin = 'round';
+    for (const d of this.shownRoads(view, dpr, scene)) {
+      // Walls first: rock for a pass, stone for a fortified road.
+      ctx.strokeStyle = ink;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(sp * 0.02, thin * 0.8);
+      ctx.stroke(d.slopes);
+      ctx.lineWidth = Math.max(sp * 0.022, thin * 0.8);
+      ctx.stroke(d.faces);
+      ctx.lineWidth = Math.max(sp * 0.045, thin);
+      ctx.stroke(d.rims);
+      ctx.lineWidth = Math.max(sp * 0.045, thin);
+      ctx.stroke(d.walls);
+      ctx.lineWidth = Math.max(sp * 0.022, thin * 0.8);
+      ctx.stroke(d.battlements);
+      for (const [x, y] of d.towers) {
+        const t = new Path2D();
+        t.arc(x, y, sp * 0.12, 0, Math.PI * 2);
+        this.asLand(ctx, style, PAINTERLY.bridge, (paint) => {
+          ctx.fillStyle = paint;
+          ctx.fill(t);
+        });
+        ctx.lineWidth = Math.max(sp * 0.035, thin);
+        ctx.stroke(t);
+        const inner = new Path2D();
+        inner.arc(x, y, sp * 0.06, 0, Math.PI * 2);
+        ctx.lineWidth = Math.max(sp * 0.018, thin * 0.7);
+        ctx.stroke(inner);
+      }
+      // The line.
+      ctx.strokeStyle = line;
+      // Dashes along it; nothing in a tunnel, over water with no bridge, or down a cliff's face (drawn over the face).
+      // The dashes run on from one stretch to the next.
+      const shown: [number, number][][] = [];
+      for (const p of d.pieces) {
+        if (p.kind !== 'road' && p.kind !== 'pass' && p.kind !== 'walled') continue;
+        const last = shown[shown.length - 1];
+        const end = last?.[last.length - 1];
+        if (end && Math.hypot(end[0] - p.pts[0][0], end[1] - p.pts[0][1]) < sp * 0.2) last.push(...p.pts.slice(1));
+        else shown.push([...p.pts]);
+      }
+      for (const pts of shown) this.roadLine(ctx, pts, s, sp);
+      // Bridges: a deck in the land's color between ink rails, flaring at the ends; arches under a long one's side that faces the viewer.
+      for (const b of d.bridges) {
+        const deck = new Path2D();
+        deck.moveTo(b.pts[0][0], b.pts[0][1]);
+        for (let i = 1; i < b.pts.length; i++) deck.lineTo(b.pts[i][0], b.pts[i][1]);
+        ctx.lineCap = 'butt';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = b.width + Math.max(sp * 0.05, thin) * 2;
+        ctx.stroke(deck);
+        this.asLand(ctx, style, PAINTERLY.bridge, (paint) => {
+          ctx.strokeStyle = paint;
+          ctx.lineWidth = b.width;
+          ctx.stroke(deck);
+        });
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = Math.max(sp * 0.035, thin);
+        ctx.lineCap = 'round';
+        for (const [end, next] of [
+          [b.pts[0], b.pts[1]],
+          [b.pts[b.pts.length - 1], b.pts[b.pts.length - 2]],
+        ] as const) {
+          const a = Math.atan2(end[1] - next[1], end[0] - next[0]);
+          for (const side of [1, -1]) {
+            const ox = Math.sin(a) * side * (b.width / 2 + sp * 0.03);
+            const oy = -Math.cos(a) * side * (b.width / 2 + sp * 0.03);
+            ctx.beginPath();
+            ctx.moveTo(end[0] + ox, end[1] + oy);
+            ctx.lineTo(end[0] + ox * 1.9 + Math.cos(a) * sp * 0.14, end[1] + oy * 1.9 + Math.sin(a) * sp * 0.14);
+            ctx.stroke();
+          }
+        }
+        // Arches under the side that faces the viewer, where the bridge runs across the page.
+        if (b.pts.length > 2) {
+          ctx.lineWidth = Math.max(sp * 0.025, thin * 0.8);
+          let run = 0;
+          for (let i = 1; i < b.pts.length; i++) {
+            const [ax, ay] = b.pts[i - 1];
+            const [bx, by] = b.pts[i];
+            const seg = Math.hypot(bx - ax, by - ay);
+            run += seg;
+            if (run < sp * 0.55) continue;
+            run = 0;
+            const a = Math.atan2(by - ay, bx - ax);
+            if (Math.abs(Math.cos(a)) < 0.55) continue;
+            const side = Math.cos(a) > 0 ? 1 : -1; // the south edge: to the right when running east
+            const ex = bx - Math.sin(a) * side * (b.width / 2 + sp * 0.05);
+            const ey = by + Math.cos(a) * side * (b.width / 2 + sp * 0.05);
+            ctx.beginPath();
+            ctx.ellipse(ex, ey + sp * 0.11, sp * 0.13, sp * 0.1, 0, Math.PI, 0);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+    ctx.setLineDash([]);
+  }
+
+  /** Roads going down a cliff's face: on the icons' layer, over the face (a ledge, then the road). */
+  private drawSwitchbacks(ctx: CanvasRenderingContext2D, view: View, dpr: number, scene: Scene, style: MapStyle) {
+    const s = view.scale * dpr;
+    const sp = scene.graph.spacing;
+    ctx.save();
+    ctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const d of this.shownRoads(view, dpr, scene))
+      for (const z of d.switchbacks) {
+        const q = new Path2D();
+        q.moveTo(z[0][0], z[0][1]);
+        for (let i = 1; i < z.length; i++) q.lineTo(z[i][0], z[i][1]);
+        this.asLand(ctx, style, PAINTERLY.ledge, (paint) => {
+          ctx.strokeStyle = paint;
+          ctx.lineWidth = sp * 0.17;
+          ctx.stroke(q);
+        });
+        ctx.strokeStyle = style === 'atlas' ? ATLAS.ink : PAINTERLY.roadInk;
+        ctx.lineWidth = Math.max(sp * 0.025, 0.6 / s);
+        // The ledge's outer edge, then the road along it.
+        const edge = new Path2D();
+        edge.moveTo(z[0][0], z[0][1] + sp * 0.08);
+        for (let i = 1; i < z.length; i++) edge.lineTo(z[i][0], z[i][1] + sp * 0.08);
+        ctx.stroke(edge);
+        ctx.strokeStyle = style === 'atlas' ? ATLAS.ink : PAINTERLY.road;
+        ctx.lineWidth = Math.max(sp * 0.06, 0.9 / s);
+        ctx.stroke(q);
+      }
+    ctx.restore();
+  }
+
+  /** Tunnel mouths, over the icons: an arch of stone around a dark opening, standing upright (the map is seen from the south). */
+  private drawPortals(ctx: CanvasRenderingContext2D, view: View, dpr: number, scene: Scene, style: MapStyle) {
+    const s = view.scale * dpr;
+    const sp = scene.graph.spacing;
+    const arch = (x: number, y: number, w: number, h: number) => {
+      const p = new Path2D();
+      p.moveTo(x - w / 2, y);
+      p.lineTo(x - w / 2, y - h * 0.45);
+      p.ellipse(x, y - h * 0.45, w / 2, h * 0.55, 0, Math.PI, 0);
+      p.lineTo(x + w / 2, y);
+      p.closePath();
+      return p;
+    };
+    ctx.save();
+    ctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
+    ctx.lineJoin = 'round';
+    for (const d of this.shownRoads(view, dpr, scene))
+      for (const p of d.portals) {
+        const outer = arch(p.x, p.y + sp * 0.04, sp * 0.5, sp * 0.44);
+        this.asLand(ctx, style, PAINTERLY.bridge, (paint) => {
+          ctx.fillStyle = paint;
+          ctx.fill(outer);
+        });
+        ctx.strokeStyle = style === 'atlas' ? ATLAS.ink : PAINTERLY.roadInk;
+        ctx.lineWidth = Math.max(sp * 0.035, 0.6 / s);
+        ctx.stroke(outer);
+        ctx.fillStyle = style === 'atlas' ? 'rgba(40, 32, 22, 0.88)' : 'rgba(34, 28, 22, 0.9)';
+        ctx.fill(arch(p.x, p.y + sp * 0.04, sp * 0.28, sp * 0.28));
+      }
+    ctx.restore();
+  }
+
   /** Where an icon's sprite goes on the screen, in pixels; null when it is too small to draw at this zoom, off the screen, or not made yet. */
   private stamp(p: Placement, view: View, dpr: number, style: MapStyle, smallest: number) {
     const s = view.scale * dpr;
@@ -651,7 +873,7 @@ export class MapRenderer {
   private drawIcons(view: View, dpr: number, scene: Scene, style: MapStyle, quick: boolean) {
     // While a brush stroke is under way, icons under 8 pixels wide are left out (they come back when it ends), so painting stays quick.
     const smallest = quick ? 8 : 0;
-    if (!scene.icons.length && !scene.cliffs.length) return;
+    if (!scene.icons.length && !scene.cliffs.length && !scene.roads?.length) return;
     beginIconFrame();
     const ctx = this.lctx;
     const cw = this.canvas.width;
@@ -661,6 +883,7 @@ export class MapRenderer {
     ctx.clearRect(0, 0, cw, ch);
     ctx.restore();
     this.drawCliffs(ctx, view, dpr, scene, style);
+    if (scene.roads?.length) this.drawSwitchbacks(ctx, view, dpr, scene, style);
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.imageSmoothingEnabled = true;
@@ -677,6 +900,7 @@ export class MapRenderer {
       ctx.drawImage(sp.canvas, left, top, w, h);
     }
     ctx.restore();
+    if (scene.roads?.length) this.drawPortals(ctx, view, dpr, scene, style);
     const main = this.ctx;
     main.save();
     main.setTransform(1, 0, 0, 1, 0, 0);

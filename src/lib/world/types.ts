@@ -105,6 +105,26 @@ export interface MapInfo {
   cliffs: Cliff[];
   /** Text on the map (Stage 8), drawn in the order listed (later ones on top). */
   texts: MapText[];
+  /** Roads (Stage 8), through polygon middles or drawn freehand. */
+  roads: Road[];
+}
+
+/** What a stretch of road is (Stage 8). Bridges, passes and tunnels are worked out from the map; a stretch can be set to any kind by hand. */
+export type RoadKind = 'road' | 'bridge' | 'pass' | 'tunnel' | 'walled';
+
+/** A stretch of a road set by hand, from `from` to `to` along its points (map units), overriding what the map would make of it. */
+export interface RoadStretch {
+  from: number;
+  to: number;
+  kind: RoadKind;
+}
+
+/** A road (Stage 8): the points it runs through, in map units (polygon middles for a road drawn on polygons, anywhere for a freehand road). */
+export interface Road {
+  id: string;
+  points: [number, number][];
+  /** Stretches set by hand, in order along the road. */
+  stretches?: RoadStretch[];
 }
 
 /** The kinds of map text, as in Nortantis (Caleb), each with its own font and size. */

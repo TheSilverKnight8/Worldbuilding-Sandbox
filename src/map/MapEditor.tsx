@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useLocation, useNavigate } from 'react-router';
 import { Hand, Layers, Maximize, PaintBucket, Paintbrush, Redo2, Undo2 } from 'lucide-react';
 import { Input, Kbd, Segmented, cx } from '../components/ui';
-import { addEntry, emitMap, getMap, mapEdited, setCliffs, setPlacedIcons, setRivers, setTexts } from '../lib/store';
+import { addEntry, emitMap, getMap, getMapVersion, mapEdited, setCliffs, setPlacedIcons, setRivers, setRoads, setTexts } from '../lib/store';
+import { NoisyEdges } from '../lib/map/noisy';
+import { roadDrawings, roadRun, withStretch } from '../lib/map/roads';
+import { RoadsPanel } from './RoadsPanel';
 import type { NodeTarget } from '../lib/map/nodes';
 import type { EntryKind } from '../lib/world/entries';
 import { NodesPanel } from './NodesPanel';
@@ -17,18 +20,18 @@ import { cliffLength } from '../lib/map/cliffs';
 import { defaultRiverWidth, riverLength } from '../lib/map/rivers';
 import { DEFAULT_ROOF, ELEVATION_MAX, KINDS, SIZED_BY_POLYGON, footOffset, iconCell, polygonScale } from '../lib/map/terrain';
 import { placedToPlacement } from '../lib/map/scene';
-import type { Cliff, IconKind, MapInfo, MapText, PlacedIcon, River, TextKind, WorldDoc } from '../lib/world/types';
+import type { Cliff, IconKind, MapInfo, MapText, PlacedIcon, River, Road, RoadKind, TextKind, WorldDoc } from '../lib/world/types';
 import { TEXT_STYLES } from '../lib/map/text';
 import { TextPanel } from './TextPanel';
 import { BiomePanel } from './BiomePanel';
 import { IconsPanel, type IconSettings } from './IconsPanel';
 import { CliffsPanel } from './CliffsPanel';
-import { MapCanvas, type CliffTool, type Hover, type IconTool, type MapCanvasHandle, type RiverTool, type TextTool, type Tool } from './MapCanvas';
+import { MapCanvas, type CliffTool, type Hover, type IconTool, type MapCanvasHandle, type RiverTool, type RoadTool, type TextTool, type Tool } from './MapCanvas';
 import { RiversPanel } from './RiversPanel';
 
-type Mode = PaintMode | 'rivers' | 'cliffs' | 'icons' | 'text' | 'nodes';
+type Mode = PaintMode | 'rivers' | 'cliffs' | 'roads' | 'icons' | 'text' | 'nodes';
 /** Modes where clicks on the map draw, place or select instead of painting. */
-const clicking = (m: Mode) => m === 'icons' || m === 'rivers' || m === 'cliffs' || m === 'text' || m === 'nodes';
+const clicking = (m: Mode) => m === 'icons' || m === 'rivers' || m === 'cliffs' || m === 'roads' || m === 'text' || m === 'nodes';
 
 const km = (n: number) => `${Math.round(n).toLocaleString()} km`;
 /** A size in km: whole km above 10, one decimal below. */
@@ -236,6 +239,61 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   }, [selectedRiver, map.rivers, changeRivers]);
   const riverLengthKm = river ? riverLength(graph, river) * kmPerUnit : 0;
 
+  // ------------------------------------------------------------ roads (Stage 8)
+
+  const [roadTool, setRoadTool] = useState<RoadTool>('polygons');
+  const [selectedRoad, setSelectedRoad] = useState<string | null>(null);
+  const [markedStretch, setMarkedStretch] = useState<{ from: number; to: number } | null>(null);
+  const road = selectedRoad ? (map.roads.find((r) => r.id === selectedRoad) ?? null) : null;
+  useEffect(() => {
+    if (selectedRoad && !road) setSelectedRoad(null);
+  }, [selectedRoad, road]);
+  useEffect(() => {
+    if (mode !== 'roads') setSelectedRoad(null);
+  }, [mode]);
+  useEffect(() => setMarkedStretch(null), [selectedRoad]);
+  /** Changes the roads and adds the change to the undo history. */
+  const changeRoads = useCallback(
+    (next: Road[], key?: string) => {
+      const before = map.roads;
+      setRoads(next);
+      painter.push({ undo: () => setRoads(before), redo: () => setRoads(next), key });
+    },
+    [map.roads, painter],
+  );
+  const addRoad = useCallback(
+    (points: [number, number][]) => {
+      const r: Road = { id: newId(), points };
+      changeRoads([...map.roads, r]);
+      setSelectedRoad(r.id);
+    },
+    [map.roads, changeRoads],
+  );
+  const deleteRoad = useCallback(() => {
+    if (!selectedRoad) return;
+    changeRoads(map.roads.filter((r) => r.id !== selectedRoad));
+    setSelectedRoad(null);
+  }, [selectedRoad, map.roads, changeRoads]);
+  const setStretch = useCallback(
+    (from: number, to: number, kind: RoadKind | null) => {
+      if (!road) return;
+      const stretches = withStretch(road.stretches, from, to, kind);
+      changeRoads(map.roads.map((r) => (r.id === road.id ? (stretches.length ? { ...r, stretches } : { id: r.id, points: r.points }) : r)));
+      setMarkedStretch(null);
+    },
+    [road, map.roads, changeRoads],
+  );
+  // The selected road as drawn (its stretches, for the panel).
+  const panelNoisy = useMemo(() => new NoisyEdges(graph, map.seed), [graph, map.seed]);
+  const mapVersion = getMapVersion();
+  const roadArt = useMemo(() => {
+    const data = getMap();
+    return road && data ? (roadDrawings([road], graph, panelNoisy, data.land, map.icons.map(placedToPlacement), [], map.cliffs)[0] ?? null) : null;
+    // The land changes in place: the map's version says when.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [road, graph, panelNoisy, map.icons, map.cliffs, mapVersion]);
+  const roadLengthKm = road ? (roadRun(road.points).at(-1) ?? 0) * kmPerUnit : 0;
+
   // ------------------------------------------------------------ cliffs
 
   const [cliffTool, setCliffTool] = useState<CliffTool>('draw');
@@ -404,6 +462,9 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
       } else if (mode === 'cliffs' && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
         deleteCliff();
+      } else if (mode === 'roads' && roadTool === 'select' && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        deleteRoad();
       } else if (mode === 'text' && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
         deleteText();
@@ -411,6 +472,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
         setSelectedIcon(null);
         setSelectedRiver(null);
         setSelectedCliff(null);
+        setSelectedRoad(null);
         setSelectedText(null);
         setSelectedNode(null);
       }
@@ -425,7 +487,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [painter, mode, deleteSelected, deleteRiver, deleteCliff, deleteText, active]);
+  }, [painter, mode, deleteSelected, deleteRiver, deleteCliff, deleteRoad, roadTool, deleteText, active]);
 
   // Fill has nothing to do in Elevation mode.
   useEffect(() => {
@@ -451,6 +513,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
               { value: 'elevation', label: 'Elevation' },
               { value: 'rivers', label: 'Rivers' },
               { value: 'cliffs', label: 'Cliffs' },
+              { value: 'roads', label: 'Roads' },
               { value: 'icons', label: 'Icons' },
               { value: 'text', label: 'Text' },
               { value: 'nodes', label: 'Nodes' },
@@ -510,6 +573,20 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 ]}
               />
               <span className="text-sm text-muted">{riverTool === 'draw' ? 'Drag from the source to the mouth.' : riverTool === 'route' ? 'Click where the river starts.' : 'Click a river to select it.'}</span>
+            </>
+          ) : mode === 'roads' ? (
+            <>
+              <Segmented<RoadTool>
+                value={roadTool}
+                onChange={setRoadTool}
+                size="sm"
+                options={[
+                  { value: 'polygons', label: 'On polygons', title: 'Drag along where a road runs: it goes through the middles of the polygons you drag over' },
+                  { value: 'freehand', label: 'Freehand', title: 'Click each point of the road; double-click or press Enter to finish' },
+                  { value: 'select', label: 'Select', title: 'Click a road to select it; drag along it to mark a stretch' },
+                ]}
+              />
+              <span className="text-sm text-muted">{roadTool === 'polygons' ? 'Drag along the road.' : roadTool === 'freehand' ? 'Click its points; double-click or Enter to finish.' : 'Click a road; drag along it to mark a stretch.'}</span>
             </>
           ) : mode === 'cliffs' ? (
             <>
@@ -618,6 +695,14 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
             onAddCliff={addCliff}
             onSelectCliff={setSelectedCliff}
             texts={map.texts}
+            roads={map.roads}
+            roadMode={mode === 'roads'}
+            roadTool={roadTool}
+            selectedRoad={selectedRoad}
+            markedStretch={markedStretch}
+            onAddRoad={addRoad}
+            onSelectRoad={setSelectedRoad}
+            onMarkStretch={setMarkedStretch}
             textMode={mode === 'text'}
             textTool={textTool}
             selectedText={selectedText}
@@ -713,6 +798,19 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
           onFlip={() => river && changeRivers(map.rivers.map((r) => (r.id === river.id ? { ...r, vertices: [...r.vertices].reverse() } : r)))}
           onDelete={deleteRiver}
           onDeselect={() => setSelectedRiver(null)}
+        />
+      ) : mode === 'roads' ? (
+        <RoadsPanel
+          tool={roadTool}
+          selected={road}
+          drawing={roadArt}
+          lengthKm={roadLengthKm}
+          kmPerUnit={kmPerUnit}
+          marked={markedStretch}
+          onStretch={setStretch}
+          onClearMark={() => setMarkedStretch(null)}
+          onDelete={deleteRoad}
+          onDeselect={() => setSelectedRoad(null)}
         />
       ) : mode === 'cliffs' ? (
         <CliffsPanel

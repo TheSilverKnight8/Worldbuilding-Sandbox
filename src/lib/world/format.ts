@@ -1,4 +1,4 @@
-import { ICON_KINDS, RECORD_KINDS, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type River, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
+import { ICON_KINDS, RECORD_KINDS, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type River, type Road, type RoadKind, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
 
 // Every world carries a format version, both in this browser's storage and in an
 // exported file. When the shape of a world changes, FORMAT_VERSION goes up and
@@ -19,9 +19,10 @@ import { ICON_KINDS, RECORD_KINDS, type Cliff, type MapText, type TextKind, type
 //      icons from earlier formats are removed (Caleb), with the waterfalls the app drew on them.
 //   9  Stage 8: map text (MapInfo.texts), settlement icons and their roof colors, and nodes
 //      (an icon or text linked to an entry by its ID).
+//  10  Stage 8: roads (MapInfo.roads).
 
 export const FORMAT = 'worldbuilding-sandbox-world';
-export const FORMAT_VERSION = 9;
+export const FORMAT_VERSION = 10;
 
 /** The file extension for exported worlds. They are JSON text. */
 export const FILE_SUFFIX = '.world.json';
@@ -69,6 +70,8 @@ function upgrade(raw: Record<string, unknown>, from: number): Record<string, unk
   }
   // 8 -> 9: a map gets no text yet.
   if (from < 9 && o.map) o = { ...o, map: { ...rec(o.map), texts: [] } };
+  // 9 -> 10: no roads yet.
+  if (from < 10 && o.map) o = { ...o, map: { ...rec(o.map), roads: [] } };
   return o;
 }
 
@@ -124,7 +127,41 @@ function readMap(v: unknown): MapInfo | null {
     rivers: readRivers(m.rivers, m.width, m.height),
     cliffs: readCliffs(m.cliffs),
     texts: readTexts(m.texts),
+    roads: readRoads(m.roads, m.width, m.height),
   };
+}
+
+const ROAD_KINDS = new Set<string>(['road', 'bridge', 'pass', 'tunnel', 'walled']);
+
+/** Roads that make sense: an ID and at least two points on the map; stretches set by hand where they are in order and of a known kind. */
+function readRoads(v: unknown, width: unknown, height: unknown): Road[] {
+  if (!Array.isArray(v)) return [];
+  const W = isNum(width) ? width : Infinity;
+  const H = isNum(height) ? height : Infinity;
+  const out: Road[] = [];
+  const ids = new Set<string>();
+  for (const item of v.slice(0, 5000)) {
+    const r = rec(item);
+    if (!isStr(r.id) || ids.has(r.id) || !Array.isArray(r.points)) continue;
+    const points = (r.points as unknown[])
+      .slice(0, 20000)
+      .filter((p): p is [number, number] => Array.isArray(p) && isNum(p[0]) && isNum(p[1]) && p[0] >= 0 && p[1] >= 0 && p[0] <= W && p[1] <= H)
+      .map(([x, y]) => [x, y] as [number, number]);
+    if (points.length < 2) continue;
+    ids.add(r.id);
+    const road: Road = { id: r.id, points };
+    if (Array.isArray(r.stretches)) {
+      const stretches = (r.stretches as unknown[])
+        .slice(0, 2000)
+        .map(rec)
+        .filter((s) => isNum(s.from) && isNum(s.to) && s.from >= 0 && s.to > s.from && isStr(s.kind) && ROAD_KINDS.has(s.kind))
+        .map((s) => ({ from: s.from as number, to: s.to as number, kind: s.kind as RoadKind }))
+        .sort((a, b) => a.from - b.from);
+      if (stretches.length) road.stretches = stretches;
+    }
+    out.push(road);
+  }
+  return out;
 }
 
 const TEXT_KINDS = new Set<string>(['title', 'region', 'range', 'mountain', 'city', 'lake', 'river', 'road']);

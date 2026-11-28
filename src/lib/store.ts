@@ -11,7 +11,7 @@ import { DEFAULT_LAND_ELEVATION } from './map/terrain';
 import { newSeed } from './rng';
 import { FORMAT_VERSION, download, exportFile, exportFileName, readExportFile, readWorld } from './world/format';
 import { KIND_LABEL, linksIn, withoutRef, type EntryKind } from './world/entries';
-import { metaOf,  type BiomeFields, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type River, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
+import { metaOf,  type BiomeFields, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type River, type Road, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
 
 export interface SaveStatus {
   state: 'saved' | 'saving' | 'error';
@@ -500,6 +500,7 @@ export async function setupMap(widthKm: number, heightKm: number, draft?: MapDra
     rivers: [],
     cliffs: [],
     texts: [],
+    roads: [],
   };
   try {
     // The polygons are written once, now; land and biomes save with the world from here on.
@@ -590,6 +591,10 @@ export function setRivers(rivers: River[]) {
 /** Sets the map's text. */
 export function setTexts(texts: MapText[]) {
   updateWorld((d) => (d.map ? { ...d, map: { ...d.map, texts } } : d));
+}
+
+export function setRoads(roads: Road[]) {
+  updateWorld((d) => (d.map ? { ...d, map: { ...d.map, roads } } : d));
 }
 
 /** Sets the map's cliffs (they shape the ground, so the map is redrawn as for an elevation change). */

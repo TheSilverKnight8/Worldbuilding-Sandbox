@@ -556,6 +556,45 @@ Stage 8 is built in three parts, each with its own checkpoint: settlement icons,
 - Node marks show only in Nodes mode.
 - A river drawn by hand uphill across a cliff still gets a waterfall where it crosses. Caleb: "looks good".
 
+## Map items, part 2: roads (Stage 8)
+
+Caleb asked for "regular paths, bridges, and walled roads like mountain passes, tunnels and whatnot featured around the map". Nortantis's roads (looked up in its source, for behavior only) are plain lines (solid, dashes, rounded dashes or dots) through polygon middles or freehand points; it has no bridges, passes or tunnels, and makes roads between its cities when a map is made. Caleb's answers:
+
+| Question | Caleb |
+| --- | --- |
+| Where polygon roads run | Middle to middle, as Nortantis (not along borders like rivers). |
+| Bridges | Automatic where a road crosses a river, plus set by hand where it crosses other water. |
+| A "walled road" | Both: a mountain pass with rock walls, and a fortified road with built walls. |
+| How a stretch gets its kind | Automatic from the ground, and changeable by hand. The rule: a tunnel under a mountain or volcano, a pass among mountains but not under a peak (fortified roads by hand only). |
+| Where a road meets a cliff | Switchbacks down the face. |
+| Generation | No: roads are drawn by hand. |
+| The look | Samples first. After seeing them: "the tunnels seem pretty far away from the mountain. everything else looks fine and we can ship it." The tunnel mouths were moved onto the mountains (below); the road line is the dashes shown. |
+
+### Roads
+
+| Item | Choice |
+| --- | --- |
+| Stored | `MapInfo.roads`: each road is the points it runs through, in map units (polygon middles for a road drawn on polygons, anywhere for a freehand one), and the stretches set by hand (from, to along its points, and a kind: road, bridge, pass, tunnel, fortified). Everything else is worked out each time it is drawn (`src/lib/map/roads.ts`). |
+| Drawn | A dashed line (`#3b2f22` ink on the atlas, brown on the painterly map), over the rivers and under the icons, evened out along about a polygon either way, since the middles of polygons zigzag. A biome's plants are kept off it. |
+| Bridges | Over a river: a short deck as wide as the river and a little more, in the land's color between ink rails that flare at the ends. Over other water, set by hand: a straight deck from bank to bank, with arches under its side where it runs across the page (the side seen from the south). A road over water with no bridge is not drawn. |
+| Tunnels | Where the road runs under a mountain or volcano: inside the drawing's own outline (its mask), not a box around it, so the road shows up to the slope and runs a little way up it to the mouth (Caleb: the first mouths stood off the mountain). Hidden in between. Each mouth is an upright stone arch around a dark opening, drawn over the icons. |
+| Passes | Where the road runs within 0.8 icon widths of two mountains or volcanoes but not under one: rough rock rims either side of it, the north wall's face hatched (it faces the viewer), short slopes falling away outside. Gaps under 1.4 polygons between pass stretches are filled; passes under 1.2 polygons long are dropped. |
+| Fortified roads | By hand only: a wall each side with battlements on the outside, the north wall's face showing, and round towers about every 2.6 polygons, alternating sides. |
+| Switchbacks | Where a road crosses a cliff's rim with at least 0.3 polygons of face showing, the road zigzags down the face (2 to 6 turns, by the face's depth) on a ledge, drawn over the face; where the face is out of sight it just crosses the rim. |
+
+### Roads mode
+
+| Item | Choice |
+| --- | --- |
+| **On polygons** | Drag along where the road runs: it goes through the middles of the polygons the stroke passes over, each the neighbor of the last, without loops. Following the stroke (as rivers and cliffs do here) rather than routing between its two ends as Nortantis does. |
+| **Freehand** | Click each point; double-click or `Enter` finishes; `Backspace` takes back a point; `Escape` drops the road. |
+| **Select** | Click a road. The panel gives its length, **The whole road** (Automatic or a kind, end to end), its **Stretches** as drawn, each with Automatic or a kind (over water: Automatic or Bridge), and **Delete** (or `Delete`). Dragging along the selected road marks a stretch, given a kind in the panel. Every change joins the undo history. |
+
+### Format
+
+- Format version **10** adds `MapInfo.roads`. Worlds from earlier formats open with no roads.
+- In a file, points off the map are dropped, and so is a road left with fewer than two; stretches of an unknown kind or running backwards are dropped.
+
 ## Data structure (agreed with Caleb)
 
 In `src/lib/world/types.ts`. Settled in Stage 1 because it is costly to change once material is entered.
