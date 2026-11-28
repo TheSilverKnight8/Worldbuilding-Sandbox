@@ -9,6 +9,7 @@ import { HATCH_TIERS, type CliffDrawing } from './cliffs';
 import { drawTexts } from './text';
 import type { RoadDrawing } from './roads';
 import { drawDecorations } from './decorations';
+import type { RegionDrawing } from './regions';
 import type { Decoration } from '../world/types';
 import type { MapText } from '../world/types';
 import { PAPER_TILE_PIXELS, PAPER_TILE_UNITS, paperTexture } from './paper';
@@ -111,6 +112,8 @@ export interface Scene {
   texts?: MapText[];
   /** Roads (Stage 8), as drawn. */
   roads?: RoadDrawing[];
+  /** Region overlays shown (Stage 9), nations first. */
+  regions?: RegionDrawing[];
   /** Decorations (Stage 8), over the icons and under the text; kmPerUnit measures the scale bars. */
   decorations?: { list: Decoration[]; kmPerUnit: number };
   noisy: NoisyEdges;
@@ -222,6 +225,13 @@ export class MapRenderer {
       ctx.save();
       ctx.clip(rect);
       this.drawOverlay(view, dpr, scene, land);
+      ctx.restore();
+    }
+
+    if (scene.regions?.length) {
+      ctx.save();
+      ctx.clip(land, 'evenodd');
+      this.drawRegions(ctx, view, dpr, scene, style);
       ctx.restore();
     }
 
@@ -651,6 +661,62 @@ export class MapRenderer {
       }
     }
     ctx.restore();
+  }
+
+  /**
+   * Region overlays (Stage 9), on the land under the rivers and icons, as Nortantis draws them:
+   * a light wash of each region's color, stronger in a band just inside its edge, and a line along
+   * the borders between regions (nations solid, cultures dashed, factions dotted). The more
+   * overlays shown, the lighter each wash, so their colors blend. On the atlas the wash is
+   * multiplied into the paper.
+   */
+  private drawRegions(ctx: CanvasRenderingContext2D, view: View, dpr: number, scene: Scene, style: MapStyle) {
+    const layers = scene.regions ?? [];
+    const s = view.scale * dpr;
+    const sp = scene.graph.spacing;
+    const k = layers.length === 1 ? 1 : layers.length === 2 ? 0.72 : 0.6;
+    const wash = (style === 'atlas' ? 0.3 : 0.32) * k;
+    const band = (style === 'atlas' ? 0.32 : 0.3) * k;
+    ctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
+    ctx.lineJoin = 'round';
+    for (const d of layers) {
+      if (style === 'atlas') ctx.globalCompositeOperation = 'multiply';
+      for (const r of d.shapes) {
+        ctx.globalAlpha = wash;
+        ctx.fillStyle = r.color;
+        ctx.fill(r.path, 'evenodd');
+        // The band just inside the region's edge.
+        ctx.save();
+        ctx.clip(r.path, 'evenodd');
+        ctx.globalAlpha = band;
+        ctx.strokeStyle = r.color;
+        ctx.lineWidth = sp * 1.1;
+        ctx.stroke(r.path);
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    // Borders, factions under cultures under nations.
+    const ink = style === 'atlas' ? 'rgba(59, 47, 34, 0.85)' : 'rgba(40, 34, 28, 0.75)';
+    for (const d of [...layers].reverse()) {
+      ctx.strokeStyle = ink;
+      if (d.layer === 'nation') {
+        ctx.lineCap = 'round';
+        ctx.setLineDash([]);
+        ctx.lineWidth = Math.max(sp * 0.14, 1.4 / s);
+      } else if (d.layer === 'culture') {
+        ctx.lineCap = 'butt';
+        ctx.setLineDash([sp * 0.6, sp * 0.34]);
+        ctx.lineWidth = Math.max(sp * 0.11, 1.2 / s);
+      } else {
+        ctx.lineCap = 'round';
+        ctx.setLineDash([0.0001, sp * 0.3]);
+        ctx.lineWidth = Math.max(sp * 0.15, 1.8 / s);
+      }
+      ctx.stroke(d.borders);
+    }
+    ctx.setLineDash([]);
   }
 
   /** Fills (or strokes) a shape as the land looks: on the atlas the paper under the land's tint, on the painterly map in `color`. */

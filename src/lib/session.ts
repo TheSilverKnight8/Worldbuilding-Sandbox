@@ -45,3 +45,18 @@ export function onLookChange(fn: () => void) {
   lookListeners.add(fn);
   return () => void lookListeners.delete(fn);
 }
+
+// The region overlays shown over the map (Stage 9, Caleb: toggled any time), remembered per world.
+export interface ShownRegions {
+  nation: boolean;
+  culture: boolean;
+  faction: boolean;
+}
+const regionsFor = (worldId: string) => stored(`worldbuilding-sandbox:regions-shown:${worldId}`);
+export function shownRegionsFor(worldId: string): ShownRegions {
+  const v = regionsFor(worldId).get() ?? '';
+  return { nation: v.includes('n'), culture: v.includes('c'), faction: v.includes('f') };
+}
+export function setShownRegions(worldId: string, s: ShownRegions) {
+  regionsFor(worldId).set(`${s.nation ? 'n' : ''}${s.culture ? 'c' : ''}${s.faction ? 'f' : ''}`);
+}

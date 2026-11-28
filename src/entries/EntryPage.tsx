@@ -9,7 +9,7 @@ import type { IconSet, WorldDoc, WorldRecord } from '../lib/world/types';
 import { FieldEditor } from './fields';
 import { FreeWrite } from './FreeWrite';
 import { Gallery, useImageUrl } from './Gallery';
-import { OnTheMap, PlaceFacts } from './OnTheMap';
+import { OnTheMap, PlaceFacts, RegionFacts } from './OnTheMap';
 import { PLACE_KINDS } from '../lib/map/nodes';
 
 // An entry's page (Stage 7), in the world's look (SPEC.md: entry pages follow the style toggle):
@@ -72,6 +72,7 @@ export function EntryPage({ entry, doc, look }: { entry: WorldRecord; doc: World
             ))}
             {kind === 'nation' && <NationTotals doc={doc} id={entry.id} />}
             <PlaceFacts entry={entry} doc={doc} />
+            <RegionFacts entry={entry} doc={doc} />
           </section>
         )}
 

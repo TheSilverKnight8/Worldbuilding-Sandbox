@@ -629,6 +629,37 @@ Nortantis's decorations (looked up in its source, for what it has) are icons pla
 - Format version **11** adds `MapInfo.decorations`. Worlds from earlier formats open with none.
 - In a file, decorations of an unknown kind, or with no place or size, are left out; a ship's drawing out of range reads as the galleon.
 
+## Region overlays (Stage 9, part 1)
+
+Stage 9 is built in two parts, each with a checkpoint (Caleb): the region overlays, then the diplomacy web. Nortantis (looked up in its source, for behavior only) paints political regions polygon by polygon on land, each with a color, and draws a line along their borders with the land shaded in from them. Caleb's answers:
+
+| Question | Caleb |
+| --- | --- |
+| Painting | Brush and fill, as Nortantis and as biomes are painted here. |
+| Where | Land only. |
+| Overlap | "they will all be on separate overlays, so overlap is not an issue. if multiple overlays are visible at a time, the borders will change and the colors will also change slightly. you decide how that all works out." |
+| Colors | Chosen per entry: each nation, culture and faction has a map color, starting with one picked to differ from the others of its kind. |
+| Look | As Nortantis: a line along each region's border and a light wash of its color (no samples). |
+| Showing | Toggled any time, like the elevation overlay, remembered per world on this computer. |
+| Territory | Shown on nation, culture and faction pages alike: the land painted for each, in km². |
+
+### Regions
+
+| Item | Choice |
+| --- | --- |
+| Stored | `MapInfo.regions`: for each overlay (nation, culture, faction) a grid of two bytes per polygon, stored as a blob like the biomes, and its slots (the entries its values stand for; 0 is none, a deleted entry's slot is left empty). A polygon has one nation, one culture and one faction at most, each on its own overlay. A nation's, culture's or faction's map color is in its fields (`color`). |
+| Regions mode | Pick the overlay (Nations, Cultures, Factions), then the entry to paint with, or None to erase; add a new one by name. The brush paints land; the fill fills the connected land with the same region as the polygon clicked. `Alt`+click picks the region under the cursor. Every stroke and fill joins the undo history. The overlay being painted is always shown. Its entries are listed with their color and the land painted for each, and the picked one's color can be changed there or on its page. |
+| Land only | Painting skips water; land turned to water loses its regions. |
+| Drawn | On the land, over the biomes and under the rivers, roads and icons: a wash of each region's color (multiplied into the paper on the atlas), stronger in a band about a polygon wide just inside its edge, and a line along the borders between regions (not along the coast), following the same wiggly polygon edges as the coast. |
+| Several overlays | Caleb left how they combine to the builder: each overlay's borders have their own line (nations solid and heaviest, cultures dashed, factions dotted; nations drawn on top), and the more overlays are shown, the lighter each wash (about 0.7 of it for two, 0.6 for three), so their colors blend. |
+| Showing | A **Regions** button over the map's corner opens switches for Nations, Cultures and Factions, remembered per world on this computer. The readout under the map names the regions under the cursor in the overlays shown. |
+| Territory | Nation, culture and faction pages show their color (changeable) and their territory: the area of the land painted for them, in km², from the polygons' own areas. |
+| Deleting | Deleting a nation, culture or faction takes its painted land back to none. |
+
+### Format
+
+- Format version **12** adds `MapInfo.regions` (empty for older maps) and gives every nation, culture and faction from an older world a map color, each kind's colors picked to differ.
+
 ## Data structure (agreed with Caleb)
 
 In `src/lib/world/types.ts`. Settled in Stage 1 because it is costly to change once material is entered.

@@ -266,6 +266,15 @@ export async function landFromBlob(blob: Blob | undefined, cellCount: number): P
   return new Uint8Array(await blob.arrayBuffer());
 }
 
+export function regionToBlob(values: Uint16Array) {
+  return new Blob([values.slice().buffer], { type: 'application/octet-stream' });
+}
+
+export async function regionFromBlob(blob: Blob | undefined, cellCount: number): Promise<Uint16Array | null> {
+  if (!blob || blob.size !== cellCount * 2) return null;
+  return new Uint16Array(await blob.arrayBuffer());
+}
+
 export function elevationToBlob(elevation: Int16Array) {
   return new Blob([elevation.slice().buffer], { type: 'application/octet-stream' });
 }

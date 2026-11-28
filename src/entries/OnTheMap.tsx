@@ -1,7 +1,9 @@
 import { Link, useNavigate } from 'react-router';
 import { MapPin } from 'lucide-react';
 import { NODE_KINDS, PLACE_KINDS, nodesOf, spotFacts, type NodeSpot } from '../lib/map/nodes';
-import { getMap, getMapVersion } from '../lib/store';
+import { getMap, getMapVersion, updateEntry } from '../lib/store';
+import { layerOf, territory } from '../lib/map/regions';
+import { colorOf } from '../lib/world/colors';
 import { formatNumber, type EntryKind } from '../lib/world/entries';
 import type { WorldDoc, WorldRecord } from '../lib/world/types';
 
@@ -38,6 +40,36 @@ export function PlaceFacts({ entry, doc }: { entry: WorldRecord; doc: WorldDoc }
         <span className="entry-value" data-testid="place-elevation">
           {!facts ? none : facts.land ? `${formatNumber(facts.elevation)} m` : <span className="entry-muted">Sea level: the spot is on water</span>}
           {facts && spots.length > 1 && <span className="entry-muted"> (at its first node)</span>}
+        </span>
+      </div>
+    </>
+  );
+}
+
+/** A nation's, culture's or faction's map color and the land painted for it (Stage 9: shown, not stored). */
+export function RegionFacts({ entry, doc }: { entry: WorldRecord; doc: WorldDoc }) {
+  const layer = layerOf(entry.kind);
+  if (!layer) return null;
+  void getMapVersion();
+  const area = territory(doc, getMap(), layer, entry.id);
+  return (
+    <>
+      <div className="entry-field">
+        <span className="entry-label">Color on the map</span>
+        <span className="entry-value">
+          <input type="color" aria-label="Color on the map" className="entry-swatch" value={colorOf(entry.fields)} onChange={(e) => updateEntry(entry.id, { fields: { color: e.target.value } })} />
+        </span>
+      </div>
+      <div className="entry-field">
+        <span className="entry-label">Territory</span>
+        <span className="entry-value" data-testid="territory">
+          {area === null ? (
+            <span className="entry-muted">From the map, once the world has one.</span>
+          ) : area > 0 ? (
+            `${formatNumber(Math.round(area))} km²`
+          ) : (
+            <span className="entry-muted">None painted yet: paint it in the map’s Regions mode.</span>
+          )}
         </span>
       </div>
     </>

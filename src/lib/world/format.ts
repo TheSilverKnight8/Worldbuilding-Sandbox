@@ -1,4 +1,5 @@
-import { ICON_KINDS, RECORD_KINDS, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type River, type Road, type RoadKind, type Decoration, type DecorationKind, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
+import { pickColor, isHex } from './colors';
+import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type River, type Road, type RoadKind, type Decoration, type DecorationKind, type RegionLayer, type RegionOverlay, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
 
 // Every world carries a format version, both in this browser's storage and in an
 // exported file. When the shape of a world changes, FORMAT_VERSION goes up and
@@ -21,9 +22,11 @@ import { ICON_KINDS, RECORD_KINDS, type Cliff, type MapText, type TextKind, type
 //      (an icon or text linked to an entry by its ID).
 //  10  Stage 8: roads (MapInfo.roads).
 //  11  Stage 8: decorations (MapInfo.decorations): compass roses, ships, scale bars.
+//  12  Stage 9: region overlays (MapInfo.regions: nations, cultures, factions, a grid each),
+//      and a map color on nations, cultures and factions.
 
 export const FORMAT = 'worldbuilding-sandbox-world';
-export const FORMAT_VERSION = 11;
+export const FORMAT_VERSION = 12;
 
 /** The file extension for exported worlds. They are JSON text. */
 export const FILE_SUFFIX = '.world.json';
@@ -75,6 +78,26 @@ function upgrade(raw: Record<string, unknown>, from: number): Record<string, unk
   if (from < 10 && o.map) o = { ...o, map: { ...rec(o.map), roads: [] } };
   // 10 -> 11: no decorations yet.
   if (from < 11 && o.map) o = { ...o, map: { ...rec(o.map), decorations: [] } };
+  // 11 -> 12: empty region overlays, and a map color for each nation, culture and faction (each kind picked to differ).
+  if (from < 12) {
+    if (o.map) o = { ...o, map: { ...rec(o.map), regions: emptyRegions(String(rec(o.map).landBlob)) } };
+    const records = { ...rec(o.records) };
+    for (const kind of ['nation', 'culture', 'faction']) {
+      const used: unknown[] = [];
+      for (const [id, raw] of Object.entries(records)) {
+        const r = rec(raw);
+        if (r.kind !== kind) continue;
+        const fields = rec(r.fields);
+        if (isHex(fields.color)) used.push(fields.color);
+        else {
+          const color = pickColor(used);
+          used.push(color);
+          records[id] = { ...r, fields: { ...fields, color } };
+        }
+      }
+    }
+    o = { ...o, records };
+  }
   return o;
 }
 
@@ -132,7 +155,26 @@ function readMap(v: unknown): MapInfo | null {
     texts: readTexts(m.texts),
     roads: readRoads(m.roads, m.width, m.height),
     decorations: readDecorations(m.decorations),
+    regions: readRegions(m.regions, String(m.landBlob)),
   };
+}
+
+/** A map's region overlays, before any are painted: a grid blob each (named after the land's) and no slots. */
+export function emptyRegions(landBlob: string): Record<RegionLayer, RegionOverlay> {
+  return { nation: { blob: `${landBlob}-nations`, slots: [null] }, culture: { blob: `${landBlob}-cultures`, slots: [null] }, faction: { blob: `${landBlob}-factions`, slots: [null] } };
+}
+
+/** Region overlays that make sense: a blob ID and slots (entry IDs or null, slot 0 always null) for each layer. */
+function readRegions(v: unknown, landBlob: string): Record<RegionLayer, RegionOverlay> {
+  const out = emptyRegions(landBlob);
+  const r = rec(v);
+  for (const layer of REGION_LAYERS) {
+    const o = rec(r[layer]);
+    if (isStr(o.blob)) out[layer].blob = o.blob;
+    if (Array.isArray(o.slots)) out[layer].slots = o.slots.slice(0, 65535).map((s, i) => (i > 0 && isStr(s) ? s : null));
+    if (!out[layer].slots.length) out[layer].slots = [null];
+  }
+  return out;
 }
 
 const DECORATION_KINDS = new Set<string>(['compass', 'ship', 'scale']);

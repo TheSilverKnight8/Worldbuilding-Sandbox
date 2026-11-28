@@ -3,15 +3,16 @@ import { MAX_WORLDS } from '../config';
 import { addWorld, deleteBlob, deleteWorldData, getBlob, listBlobs, listWorlds, putBlob, readDoc, saveWorld, storageMessage, writeWorld } from './db';
 import { newId } from './ids';
 import { MAX_BIOMES, biomeRecord, seedBiomes, slotFor } from './map/biomes';
-import { DEFAULT_CELLS, elevationFromBlob, elevationToBlob, generateGraph, graphFromBlob, graphToBlob, landFromBlob, landToBlob, mapUnitsFor, type Graph } from './map/graph';
+import { DEFAULT_CELLS, elevationFromBlob, elevationToBlob, generateGraph, graphFromBlob, graphToBlob, landFromBlob, landToBlob, mapUnitsFor, regionFromBlob, regionToBlob, type Graph } from './map/graph';
+import { pickColor } from './world/colors';
 import { GEN_BIOMES, type GeneratedMap } from './map/generate';
 import { fitCliffs } from './map/cliffs';
 import { fitRivers } from './map/rivers';
 import { DEFAULT_LAND_ELEVATION } from './map/terrain';
 import { newSeed } from './rng';
-import { FORMAT_VERSION, download, exportFile, exportFileName, readExportFile, readWorld } from './world/format';
+import { FORMAT_VERSION, download, emptyRegions, exportFile, exportFileName, readExportFile, readWorld } from './world/format';
 import { KIND_LABEL, linksIn, withoutRef, type EntryKind } from './world/entries';
-import { metaOf,  type BiomeFields, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type River, type Road, type Decoration, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
+import { metaOf,  type BiomeFields, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type River, type Road, type Decoration, type RegionLayer, REGION_LAYERS, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
 
 export interface SaveStatus {
   state: 'saved' | 'saving' | 'error';
@@ -304,6 +305,7 @@ export function flushSaves(): Promise<void> {
     blobs.push({ worldId: doc.id, id: doc.map.landBlob, type, data: landToBlob(mapData.land) });
     blobs.push({ worldId: doc.id, id: doc.map.biomeBlob, type, data: landToBlob(mapData.biome) });
     blobs.push({ worldId: doc.id, id: doc.map.elevationBlob, type, data: elevationToBlob(mapData.elevation) });
+    for (const layer of REGION_LAYERS) blobs.push({ worldId: doc.id, id: doc.map.regions[layer].blob, type, data: regionToBlob(mapData.regions[layer]) });
   }
   dirty = false;
   layersDirty = false;
@@ -380,14 +382,16 @@ export interface MapData {
   biome: Uint8Array;
   /** The painted base elevation in meters per cell (Stage 4). Only land cells count. Terrain icons shape it further (see lib/map/terrain.ts). */
   elevation: Int16Array;
+  /** The region overlays (Stage 9): per layer, two bytes per cell, an index into MapInfo.regions[layer].slots (0 = none). Only land cells count. */
+  regions: Record<RegionLayer, Uint16Array>;
 }
 
 let mapData: MapData | null = null;
 /** The land or biomes changed since the last save. */
 let layersDirty = false;
 
-/** 'land': cells changed land or water. 'biome': cells changed biome. 'elevation': the painted elevation changed. 'all': a different map (opened, set up, closed) or a biome deleted. */
-export type MapChange = 'land' | 'biome' | 'elevation' | 'all';
+/** 'land': cells changed land or water. 'biome': cells changed biome. 'elevation': the painted elevation changed. 'regions': cells changed region. 'all': a different map (opened, set up, closed) or a biome deleted. */
+export type MapChange = 'land' | 'biome' | 'elevation' | 'regions' | 'all';
 type MapListener = (change: MapChange) => void;
 const mapListeners = new Set<MapListener>();
 
@@ -435,7 +439,16 @@ async function loadMap(worldId: string, m: MapInfo): Promise<{ data: MapData; re
     elevation = new Int16Array(n);
     for (let c = 0; c < n; c++) if (landOk[c]) elevation[c] = DEFAULT_LAND_ELEVATION;
   }
-  return { data: { graph, land: landOk, biome: biome ?? new Uint8Array(n), elevation }, reset: !land || !biome || elevationDamaged };
+  // A map from before Stage 9 has no region grids: that is expected too. One that cannot be read is reset.
+  const regions = {} as Record<RegionLayer, Uint16Array>;
+  let regionsDamaged = false;
+  for (const layer of REGION_LAYERS) {
+    const blob = await getBlob(worldId, m.regions[layer].blob);
+    const v = blob ? await regionFromBlob(blob.data, n) : null;
+    if (blob && !v) regionsDamaged = true;
+    regions[layer] = v ?? new Uint16Array(n);
+  }
+  return { data: { graph, land: landOk, biome: biome ?? new Uint8Array(n), elevation, regions }, reset: !land || !biome || elevationDamaged || regionsDamaged };
 }
 
 /** Limits for a map's size, in kilometers. */
@@ -502,6 +515,7 @@ export async function setupMap(widthKm: number, heightKm: number, draft?: MapDra
     texts: [],
     roads: [],
     decorations: [],
+    regions: emptyRegions(landBlob),
   };
   try {
     // The polygons are written once, now; land and biomes save with the world from here on.
@@ -522,6 +536,7 @@ export async function setupMap(widthKm: number, heightKm: number, draft?: MapDra
     land: draft ? draft.generated.land.slice() : new Uint8Array(graph.cellCount),
     biome,
     elevation: draft ? draft.generated.elevation.slice() : new Int16Array(graph.cellCount),
+    regions: { nation: new Uint16Array(graph.cellCount), culture: new Uint16Array(graph.cellCount), faction: new Uint16Array(graph.cellCount) },
   };
   layersDirty = true;
   updateWorld(() => ({ ...seeded.doc, map: draft ? { ...seeded.map, icons: draft.generated.icons, rivers: draft.generated.rivers, cliffs: draft.generated.cliffs } : seeded.map }));
@@ -581,6 +596,49 @@ export function deleteBiome(id: string) {
   emitMap('all');
 }
 
+// ---------------------------------------------------------------- region overlays (Stage 9)
+
+/** The slot an entry paints with in a region overlay, given one if it has none yet. -1 if there is no map or no room. */
+export function regionSlotFor(layer: RegionLayer, entryId: string): number {
+  const doc = openDoc();
+  if (!doc?.map) return -1;
+  const slots = doc.map.regions[layer].slots;
+  const at = slots.indexOf(entryId);
+  if (at > 0) return at;
+  const free = slots.findIndex((s, i) => i > 0 && s === null);
+  const slot = free > 0 ? free : slots.length;
+  if (slot > 65535) return -1;
+  const next = [...slots];
+  next[slot] = entryId;
+  updateWorld((d) => (d.map ? { ...d, map: { ...d.map, regions: { ...d.map.regions, [layer]: { ...d.map.regions[layer], slots: next } } } } : d));
+  return slot;
+}
+
+/** Deletes a nation, culture or faction: its painted region goes back to none. */
+function deleteRegionEntry(id: string, layer: RegionLayer) {
+  const doc = openDoc();
+  if (!doc) return;
+  let map = doc.map;
+  if (map && mapData) {
+    const slot = map.regions[layer].slots.indexOf(id);
+    if (slot > 0) {
+      const v = mapData.regions[layer];
+      for (let i = 0; i < v.length; i++) if (v[i] === slot) v[i] = 0;
+      const slots = [...map.regions[layer].slots];
+      slots[slot] = null;
+      map = { ...map, regions: { ...map.regions, [layer]: { ...map.regions[layer], slots } } };
+      layersDirty = true;
+    }
+  }
+  updateWorld((d) => {
+    const records = { ...d.records };
+    delete records[id];
+    return { ...d, records, map };
+  });
+  // 'all' also clears the undo history, which could otherwise paint the deleted entry's slot back.
+  emitMap('all');
+}
+
 // ---------------------------------------------------------------- icons placed by hand (Stage 4)
 
 /** Replaces the open map's placed icons (placing, moving, editing, deleting all go through here; undo keeps the arrays). */
@@ -619,7 +677,10 @@ export function addEntry(kind: EntryKind, name?: string): Result<string> {
   if (kind === 'biome') return addBiome(name ?? 'New biome', '#9fb07c', 'none');
   const doc = openDoc();
   if (!doc) return { ok: false, reason: 'No world is open.' };
-  const r: WorldRecord = { id: newId(), kind, name: name ?? `New ${KIND_LABEL[kind].toLowerCase()}`, fields: {} };
+  // A nation, culture or faction starts with a map color that differs from the others of its kind (Caleb).
+  const fields: WorldRecord['fields'] = {};
+  if (kind === 'nation' || kind === 'culture' || kind === 'faction') fields.color = pickColor(Object.values(doc.records).filter((o) => o.kind === kind).map((o) => o.fields.color));
+  const r: WorldRecord = { id: newId(), kind, name: name ?? `New ${KIND_LABEL[kind].toLowerCase()}`, fields };
   updateWorld((d) => ({ ...d, records: { ...d.records, [r.id]: r } }));
   return { ok: true, value: r.id };
 }
@@ -673,6 +734,7 @@ export async function deleteEntry(id: string) {
   const r = doc?.records[id];
   if (!doc || !r) return;
   if (r.kind === 'biome') deleteBiome(id);
+  else if (r.kind === 'nation' || r.kind === 'culture' || r.kind === 'faction') deleteRegionEntry(id, r.kind);
   else
     updateWorld((d) => {
       const records = { ...d.records };

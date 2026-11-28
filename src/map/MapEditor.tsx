@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { Hand, Layers, Maximize, PaintBucket, Paintbrush, Redo2, Undo2 } from 'lucide-react';
+import { Flag, Hand, Layers, Maximize, PaintBucket, Paintbrush, Redo2, Undo2 } from 'lucide-react';
 import { Input, Kbd, Segmented, cx } from '../components/ui';
-import { addEntry, emitMap, getMap, getMapVersion, mapEdited, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts } from '../lib/store';
+import { addEntry, emitMap, getMap, getMapVersion, mapEdited, regionSlotFor, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts } from '../lib/store';
 import { defaultDecorationSize } from '../lib/map/decorations';
 import { DecorationsPanel, type DecoSettings } from './DecorationsPanel';
 import { NoisyEdges } from '../lib/map/noisy';
@@ -11,7 +11,10 @@ import { RoadsPanel } from './RoadsPanel';
 import type { NodeTarget } from '../lib/map/nodes';
 import type { EntryKind } from '../lib/world/entries';
 import { NodesPanel } from './NodesPanel';
-import { lookFor, onLookChange, setLook } from '../lib/session';
+import { lookFor, onLookChange, setLook, setShownRegions, shownRegionsFor, type ShownRegions } from '../lib/session';
+import { RegionsPanel } from './RegionsPanel';
+import { colorOf } from '../lib/world/colors';
+import { REGION_LAYERS, type RegionLayer } from '../lib/world/types';
 import { newId } from '../lib/ids';
 import { biomeFields, slotLooks, type SlotLook } from '../lib/map/biomes';
 import { cellAt, type Graph } from '../lib/map/graph';
@@ -58,6 +61,15 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   const style: MapStyle = useSyncExternalStore(onLookChange, () => lookFor(world.id));
   const setStyle = (s: MapStyle) => setLook(world.id, s);
   const [overlay, setOverlay] = useState(false);
+  // The region overlays shown (Stage 9), remembered per world on this computer.
+  const [shown, setShown] = useState<ShownRegions>(() => shownRegionsFor(world.id));
+  const [regionsMenu, setRegionsMenu] = useState(false);
+  const toggleShown = (l: RegionLayer) =>
+    setShown((s) => {
+      const next = { ...s, [l]: !s[l] };
+      setShownRegions(world.id, next);
+      return next;
+    });
 
   // Brush size: a slider from about half a cell to a fifth of the map's short side, on a curve so small sizes get room.
   const minR = graph.spacing * 0.5;
@@ -69,6 +81,17 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   const [tool, setTool] = useState<Tool>('brush');
   const [land, setLand] = useState(true);
   const [biomeId, setBiomeId] = useState<string | null>(null);
+  const [regionLayer, setRegionLayer] = useState<RegionLayer>('nation');
+  const [regionPick, setRegionPick] = useState<Record<RegionLayer, string | null>>({ nation: null, culture: null, faction: null });
+  const regionId = regionPick[regionLayer] && world.records[regionPick[regionLayer]!] ? regionPick[regionLayer] : null;
+  /** Picks the entry to paint with in an overlay, giving it a slot there. */
+  const pickRegion = useCallback(
+    (layer: RegionLayer, id: string | null) => {
+      if (id) regionSlotFor(layer, id);
+      setRegionPick((p) => ({ ...p, [layer]: id }));
+    },
+    [],
+  );
   const [op, setOp] = useState<ElevationOp>('raise');
   const [setMeters, setSetMeters] = useState(1000);
   const [stepMeters, setStepMeters] = useState(150);
@@ -85,10 +108,19 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   const looks = useMemo(() => JSON.parse(looksKey) as (SlotLook | null)[], [looksKey]);
 
   const biomeSlot = biomeId ? Math.max(0, map.biomeSlots.indexOf(biomeId)) : 0;
+  const regionSlot = regionId ? Math.max(0, map.regions[regionLayer].slots.indexOf(regionId)) : 0;
   const brush: Brush = useMemo(
-    () => ({ mode: clicking(mode) ? 'land' : mode, land, biomeSlot, op, meters: op === 'set' ? setMeters : stepMeters, radius }),
-    [mode, land, biomeSlot, op, setMeters, stepMeters, radius],
+    () => ({ mode: clicking(mode) ? 'land' : mode, land, biomeSlot, regionLayer, regionSlot, op, meters: op === 'set' ? setMeters : stepMeters, radius }),
+    [mode, land, biomeSlot, regionLayer, regionSlot, op, setMeters, stepMeters, radius],
   );
+  // The overlays drawn: the ones switched on, and the one being painted. Kept as the same object until a color or slot changes.
+  const regionKey = JSON.stringify(
+    REGION_LAYERS.filter((l) => shown[l] || (mode === 'region' && l === regionLayer)).map((layer) => ({
+      layer,
+      colors: map.regions[layer].slots.map((id) => (id && world.records[id] ? colorOf(world.records[id].fields) : null)),
+    })),
+  );
+  const regionLayers = useMemo(() => JSON.parse(regionKey) as { layer: RegionLayer; colors: (string | null)[] }[], [regionKey]);
 
   // ------------------------------------------------------------ icons placed by hand
 
@@ -492,12 +524,16 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
     (h: Hover) => {
       if (mode === 'land') setLand(h.land);
       else if (mode === 'biome' && h.land) setBiomeId(map.biomeSlots[h.biomeSlot] ?? null);
+      else if (mode === 'region' && h.land) {
+        const v = getMap()?.regions[regionLayer][h.cell] ?? 0;
+        pickRegion(regionLayer, map.regions[regionLayer].slots[v] ?? null);
+      }
       else if (mode === 'elevation' && h.land) {
         setOp('set');
         setSetMeters(h.elevation);
       }
     },
-    [mode, map.biomeSlots],
+    [mode, map.biomeSlots, map.regions, regionLayer, pickRegion],
   );
 
   // Keyboard: B brush, F fill, H hand, X swaps land and water, [ and ] brush size, Ctrl+Z undo,
@@ -566,6 +602,14 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
 
   const biome = biomeId ? world.records[biomeId] : undefined;
   const hoverBiome = hover && hover.land && hover.biomeSlot ? world.records[map.biomeSlots[hover.biomeSlot] ?? ''] : undefined;
+  // The regions under the cursor, in the overlays drawn.
+  const hoverRegions = hover && hover.land
+    ? regionLayers.flatMap(({ layer }) => {
+        const id = map.regions[layer].slots[getMap()?.regions[layer][hover.cell] ?? 0];
+        const r = id ? world.records[id] : undefined;
+        return r ? [{ layer, name: r.name || 'Untitled' }] : [];
+      })
+    : [];
 
   return (
     <div className="flex h-full">
@@ -581,6 +625,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
               { value: 'land', label: 'Land & water' },
               { value: 'biome', label: 'Biomes' },
               { value: 'elevation', label: 'Elevation' },
+              { value: 'region', label: 'Regions' },
               { value: 'rivers', label: 'Rivers' },
               { value: 'cliffs', label: 'Cliffs' },
               { value: 'roads', label: 'Roads' },
@@ -611,6 +656,19 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 </>
               ) : (
                 <span className="text-muted">No biome: erases biomes. Pick one on the right.</span>
+              )}
+            </span>
+          )}
+          {mode === 'region' && (
+            <span className="flex items-center gap-2 text-sm">
+              {regionId ? (
+                <>
+                  <span className="size-4 rounded border border-navy/20" style={{ background: colorOf(world.records[regionId].fields) }} />
+                  <span className="font-medium">{world.records[regionId].name || 'Untitled'}</span>
+                  <span className="text-muted">on land only</span>
+                </>
+              ) : (
+                <span className="text-muted">None: erases this overlay. Pick one on the right.</span>
               )}
             </span>
           )}
@@ -780,6 +838,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
             onSelectCliff={setSelectedCliff}
             texts={map.texts}
             roads={map.roads}
+            regionLayers={regionLayers}
             roadMode={mode === 'roads'}
             roadTool={roadTool}
             selectedRoad={selectedRoad}
@@ -818,6 +877,28 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
           />
           {/* How the map is shown, over its top-right corner. */}
           <div className="absolute right-3 top-3 flex items-center gap-1.5 rounded-xl border border-line bg-surface/95 p-1 shadow-card">
+            <div className="relative">
+              <button
+                type="button"
+                aria-expanded={regionsMenu}
+                title="Region overlays: nations, cultures, factions"
+                onClick={() => setRegionsMenu((v) => !v)}
+                className={cx('flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition', shown.nation || shown.culture || shown.faction ? 'border-navy bg-navy text-on-accent' : 'border-line bg-raised text-muted hover:text-ink')}
+              >
+                <Flag className="size-4" />
+                Regions
+              </button>
+              {regionsMenu && (
+                <div className="absolute right-0 top-full z-20 mt-1 w-44 space-y-1 rounded-xl border border-line bg-surface p-2 shadow-pop" role="group" aria-label="Region overlays">
+                  {REGION_LAYERS.map((l) => (
+                    <label key={l} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-sm hover:bg-raised">
+                      <input type="checkbox" checked={shown[l]} onChange={() => toggleShown(l)} />
+                      {l === 'nation' ? 'Nations' : l === 'culture' ? 'Cultures' : 'Factions'}
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
             <button
               type="button"
               aria-pressed={overlay}
@@ -859,6 +940,12 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                   <span className="font-mono">{hover.elevation.toLocaleString()} m</span>
                   <span className="mx-2 text-line">|</span>
                   {hoverBiome ? hoverBiome.name : 'No biome'}
+                  {hoverRegions.map((r) => (
+                    <span key={r.layer}>
+                      <span className="mx-2 text-line">|</span>
+                      {r.name}
+                    </span>
+                  ))}
                 </>
               )}
             </span>
@@ -979,6 +1066,8 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
           onDelete={deleteSelected}
           onDeselect={() => setSelectedIcon(null)}
         />
+      ) : mode === 'region' ? (
+        <RegionsPanel world={world} layer={regionLayer} onLayer={setRegionLayer} selected={regionId} onSelect={(id) => pickRegion(regionLayer, id)} />
       ) : (
         <BiomePanel world={world} map={map} selected={biomeId} onSelect={selectBiome} active={mode === 'biome'} />
       )}

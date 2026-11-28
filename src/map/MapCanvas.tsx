@@ -16,7 +16,8 @@ import { MapRenderer, type MapStyle, type View } from '../lib/map/render';
 import { computeHeights } from '../lib/map/terrain';
 import { loadMapFonts, measureContext, textAt, textOutline } from '../lib/map/text';
 import type { NodeTarget } from '../lib/map/nodes';
-import type { Cliff, Decoration, MapText, PlacedIcon, River, Road } from '../lib/world/types';
+import type { Cliff, Decoration, MapText, PlacedIcon, RegionLayer, River, Road } from '../lib/world/types';
+import { regionDrawing, type RegionDrawing } from '../lib/map/regions';
 import { decorationAt, decorationBox } from '../lib/map/decorations';
 import { nearRoads, roadAt, roadDrawings, roadLineBetween, roadPosition, snapRoad, type RoadDrawing } from '../lib/map/roads';
 
@@ -91,6 +92,8 @@ interface Props {
   onAddRoad: (points: [number, number][]) => void;
   onSelectRoad: (id: string | null) => void;
   onMarkStretch: (stretch: { from: number; to: number } | null) => void;
+  /** The region overlays shown (Stage 9), nations first: each with its color per slot. */
+  regionLayers: { layer: RegionLayer; colors: (string | null)[] }[];
   /** Decorations mode: clicks place and select decorations instead of painting. */
   decorations: Decoration[];
   decoMode: boolean;
@@ -139,7 +142,7 @@ export { placedToPlacement };
 
 /** The map on screen, in the atlas or painterly look. */
 export function MapCanvas(props: Props) {
-  const { handle, graph, seed, style, looks, placed, hiddenAuto, overlay, iconMode, iconTool, rivers, riverMode, riverTool, selectedRiver, cliffs, cliffMode, cliffTool, selectedCliff, texts, roads, roadMode, roadTool, selectedRoad, markedStretch, decorations, decoMode, decoTool, selectedDeco, kmPerUnit, textMode, textTool, selectedText, nodeMode, selectedNode, selectedIcon, brush, tool, painter, onHover, onPick, onZoom } = props;
+  const { handle, graph, seed, style, looks, placed, hiddenAuto, overlay, iconMode, iconTool, rivers, riverMode, riverTool, selectedRiver, cliffs, cliffMode, cliffTool, selectedCliff, texts, roads, roadMode, roadTool, selectedRoad, markedStretch, regionLayers, decorations, decoMode, decoTool, selectedDeco, kmPerUnit, textMode, textTool, selectedText, nodeMode, selectedNode, selectedIcon, brush, tool, painter, onHover, onPick, onZoom } = props;
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const renderer = useRef<MapRenderer | null>(null);
@@ -213,8 +216,24 @@ export function MapCanvas(props: Props) {
   }, [freeDraft]);
   /** A river or cliff being drawn by hand (map units), until the pointer is let go. */
   const [draft, setDraft] = useState<[number, number][] | null>(null);
-  const live = useRef({ style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit });
-  live.current = { style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit };
+  const live = useRef({ style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit, regionLayers });
+  live.current = { style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit, regionLayers };
+
+  /** The region overlays as drawn, per overlay: made again when its cells, the land or its colors change. */
+  const regionArt = useRef<Partial<Record<RegionLayer, { tick: number; colors: string; art: RegionDrawing }>>>({});
+  const regionTick = useRef(0);
+  const deriveRegions = useCallback(() => {
+    const map = getMap();
+    if (!map) return [];
+    return live.current.regionLayers.map(({ layer, colors }) => {
+      const key = colors.join(',');
+      const hit = regionArt.current[layer];
+      if (hit && hit.tick === regionTick.current && hit.colors === key) return hit.art;
+      const art = regionDrawing(layer, graph, noisy, map.land, map.regions[layer], colors);
+      regionArt.current[layer] = { tick: regionTick.current, colors: key, art };
+      return art;
+    });
+  }, [graph, noisy]);
 
   /** The waterfalls where rivers go over cliffs, the rivers as drawn (widening up to them) and the cliffs as drawn: made again when the rivers, cliffs or land change. */
   const derived = useRef<{ shapes: RiverShape[]; cliffs: Cliff[]; hidden: Set<string>; land: number; falls: AutoWaterfall[]; rivers: RiverShape[]; art: CliffDrawing[] } | null>(null);
@@ -280,12 +299,12 @@ export function MapCanvas(props: Props) {
     const v = viewRef.current;
     r.draw(
       v,
-      { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads(), decorations: { list: l.decos, kmPerUnit: l.kmPerUnit } },
+      { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads(), regions: deriveRegions(), decorations: { list: l.decos, kmPerUnit: l.kmPerUnit } },
       l.style,
       painting.current,
     );
     setDrawn(v);
-  }, [noisy, buildIcons, derive, deriveRoads]);
+  }, [noisy, buildIcons, derive, deriveRoads, deriveRegions]);
 
   /** Draws on the next animation frame (painting). */
   const drawSoon = useCallback(() => {
@@ -314,8 +333,10 @@ export function MapCanvas(props: Props) {
         coastStale.current = true;
         landTick.current++;
       }
-      if (change !== 'biome') heightsStale.current = true;
-      iconsStale.current = true;
+      if (change === 'land' || change === 'all' || change === 'regions') regionTick.current++;
+      // Painting regions changes neither the heights nor the plants.
+      if (change !== 'biome' && change !== 'regions') heightsStale.current = true;
+      if (change !== 'regions') iconsStale.current = true;
       if (change === 'all') painter.clearHistory();
       drawSoon();
     });
@@ -355,7 +376,7 @@ export function MapCanvas(props: Props) {
     return () => onSpritesReady(null);
   }, [drawSoon]);
 
-  useEffect(() => drawSoon(), [style, overlay, shownTexts, roads, shownDecos, drawSoon]);
+  useEffect(() => drawSoon(), [style, overlay, shownTexts, roads, shownDecos, regionLayers, drawSoon]);
   // The map's fonts: draw again once they are in.
   useEffect(() => {
     let live = true;

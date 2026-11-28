@@ -109,6 +109,21 @@ export interface MapInfo {
   roads: Road[];
   /** Decorations (Stage 8): compass roses, ships and scale bars, placed anywhere, drawn in the order listed. */
   decorations: Decoration[];
+  /** Region overlays (Stage 9), painted by hand on land: one for nations, one for cultures, one for factions. */
+  regions: Record<RegionLayer, RegionOverlay>;
+}
+
+/** The region overlays (Caleb: each on its own). */
+export type RegionLayer = 'nation' | 'culture' | 'faction';
+export const REGION_LAYERS: readonly RegionLayer[] = ['nation', 'culture', 'faction'];
+
+/**
+ * A region overlay: its grid (a blob of two bytes per cell, an index into `slots`; 0 = none) and
+ * the entries its slots stand for. Slot 0 is always null; a deleted entry leaves its slot null.
+ */
+export interface RegionOverlay {
+  blob: string;
+  slots: (string | null)[];
 }
 
 /** The decorations (Caleb: a compass rose, ships and a scale bar). */
