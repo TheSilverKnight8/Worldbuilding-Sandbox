@@ -21,10 +21,10 @@ Personal worldbuilding app, vibecoded with the same workflow as the other vibeco
 - Installable web app on GitHub Pages. Runs in Chrome on Mac and Windows, in its own window.
 - Saved locally in the browser: autosave, plus manual export and import of a world as a file. No backup reminders.
 - Up to 3 worlds; worlds can be deleted.
-- The app's frame and menus use the cream, navy and red style of my other apps. The map and the entry pages follow the map style toggle.
+- The app's frame and menus use the cream, navy and red style of my other apps. The map and the entry pages follow the map style toggle. The diplomacy web and the timeline are always in the atlas style; their toolbars and side panels keep the app's style.
 - Entries have structured fields plus a free-write section. A detail gets a structured field only if I would filter or compare by it. Everything else is free write. Free write has simple formatting: headings, bold, italic, lists and quotes.
 - Images can be attached to entries, as a gallery whose first image is the entry's cover. Entries link to each other inside the free write (typing [[), and each entry lists what links to it. Search across entries (names, free write and fields), with filters by type and by field.
-- A world has two views, switched in the header: the map and the entries.
+- A world has four views, switched in the header: the map, the entries, the diplomacy web and the timeline.
 - Not every map item needs a written entry.
 - A name changes only when I edit it.
 - No bloat.
@@ -36,6 +36,7 @@ Personal worldbuilding app, vibecoded with the same workflow as the other vibeco
 - Random generation is offered only when the map is set up. It has four settings (amount of land, continents or islands, how mountainous, climate) and a preview I can generate again until I keep one. It makes land, elevation, lakes, rivers, biomes, terrain icons (mountains, hills, volcanoes, plateaus) and cliffs, some of them along shores so that rivers fall into the sea or a lake.
 - Map size is set as width × height in kilometers; the area is shown in km². Distances and coordinates are in kilometers, with a readout under the map. No grid overlay.
 - Built from irregular polygons, like Nortantis, not a square grid.
+- The map can be exported as an image: the whole map, in the look shown and with what is shown (text, roads, decorations, and any overlays switched on), at a width I pick when exporting. It can also be exported as a heightmap to look at or edit: a grey image where black is sea level and white the highest point.
 
 ### Styles (a toggle between two looks of the same world)
 
@@ -84,7 +85,8 @@ Built in (a fixed set): the first version's types and fields, minus everything t
 - **Road**: name; the settlements it connects.
 - **Info node**: general information not tied to one object. Mostly free write.
 - **Group** (e.g. a mountain range): its own name and entry. Members keep their own entries.
-- **Timeline event**: date; title; the entries involved; free write. Entries show the events that involve them.
+- **Timeline event**: date (with an optional end, for events that span time); title; the entries involved; free write. Entries show the events that involve them.
+- **Age**: a named span of dates on the timeline (start and end); ages may overlap. An event belongs to every age its date falls in.
 - **Diplomacy strand**: see Diplomacy.
 
 Kinds and types (a nation's government type, a faction's type, a feature's or landmark's kind) are picked from a starter list I can add to: anything typed in is offered afterwards in that world.
@@ -97,16 +99,16 @@ Place entries (settlements, landmarks, features) show the elevation at their spo
 - Strands are mutual. A pair can have more than one strand. Each has a base type (Allied, Friendly, Neutral, Tense, Hostile, At war, Trade partner) plus a free-write section.
 - The web changes only when I change it.
 
-## Timelines
+## Timeline
 
 - Real-world calendar. Dates to the day, including years before 1 (BC). The same dates are used for entries' founding dates.
-- As many timelines of my own as I like.
+- One master timeline for the whole world, with ages that open and close to show or hide the events dated inside them. Shown as a line or a list. Founding dates can be shown on it too.
 - No playback.
 
 ## Languages
 
 - A language stores general rules (see its fields). It checks names and can generate them, for settlements, nations, features, and personal names. Landmarks are not covered.
-- Assigned to cultures and culture-adjacent groups.
+- Assigned to cultures only. A name is checked against its culture's language: for a settlement or nation, its dominant culture; for a feature, the culture painted under it on the map (or a language I pick).
 
 ## Explicitly not wanted
 
@@ -156,6 +158,8 @@ Macro to micro, with a test checkpoint at the end of each stage.
 11. **Languages and names:** rules, name checking and generation. Independent of the rest, so it could go earlier.
     *Checkpoint:* define a language and generate names.
 
+All eleven stages are built. Added after them: the atlas style for the diplomacy web and the timeline, and exporting the map as an image and a heightmap.
+
 ## Open items
 
-- Where the language tools go in the build order.
+- None at the moment.

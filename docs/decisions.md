@@ -773,6 +773,20 @@ Caleb asked for the diplomacy web and the timeline to be in the atlas style too.
 | The line | Ages as bands with a thin inner rule and names in small capitals; the line a double rule; dates in Garamond; events as ink dots and bars, founding dates as brown diamonds and in italic; the selected one in red-brown. Fit leaves room at the right for the last names. |
 | The list | A ledger: dates in brown, names in Garamond; each age a section under a double rule, its name in small capitals, its dates and count on the right; the selected row washed red-brown with a mark at its left. |
 
+## SPEC.md brought in line (after the map export)
+
+Caleb asked for all the documentation to be updated, `SPEC.md` included. Changed in `SPEC.md`, from his answers recorded above:
+
+| Where | Change |
+| --- | --- |
+| General rules | The diplomacy web and the timeline are always in the atlas style (their toolbars and side panels in the app's). A world has four views: the map, the entries, the diplomacy web and the timeline. |
+| Map | Exporting the map as an image and as a heightmap. |
+| Entry types | A timeline event's optional end; the Age type. |
+| Timeline (was Timelines) | One master timeline with ages, as a line or a list, founding dates on it too (was: as many timelines as I like). |
+| Languages | Cultures only, and an entry's language through its culture (was: cultures and culture-adjacent groups). |
+| Build order | A note that all eleven stages are built, and what was added after them. |
+| Open items | Where the language tools go in the build order is settled (Stage 11); none are left. |
+
 ## Data structure (agreed with Caleb)
 
 In `src/lib/world/types.ts`. Settled in Stage 1 because it is costly to change once material is entered.
@@ -786,7 +800,7 @@ In `src/lib/world/types.ts`. Settled in Stage 1 because it is costly to change o
 
 ## Exporting the map (after Stage 11)
 
-Caleb asked to be able to export the map as an image and as a heightmap (not in `SPEC.md`; he chose to have it built rather than added to the spec first). His answers:
+Caleb asked to be able to export the map as an image and as a heightmap (not in `SPEC.md` at first: he chose to have it built, and it was added to the spec afterwards). His answers:
 
 | Question | Caleb |
 | --- | --- |
