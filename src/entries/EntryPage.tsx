@@ -12,6 +12,7 @@ import { Gallery, useImageUrl } from './Gallery';
 import { OnTheMap, PlaceFacts, RegionFacts } from './OnTheMap';
 import { Relations } from './Relations';
 import { EventsSection } from './EventsSection';
+import { LanguageNames, NameFit } from './NameTools';
 import { PLACE_KINDS } from '../lib/map/nodes';
 
 // An entry's page (Stage 7), in the world's look (SPEC.md: entry pages follow the style toggle):
@@ -55,6 +56,7 @@ export function EntryPage({ entry, doc, look }: { entry: WorldRecord; doc: World
         {cover && <img src={cover} alt="" className="entry-cover" />}
         <p className="entry-kind">{KIND_LABEL[kind]}</p>
         {kind === 'strand' ? <h1 className="entry-title">{entryTitle(doc, entry)}</h1> : <NameField entry={entry} />}
+        <NameFit key={entry.id} entry={entry} doc={doc} />
         <div className="entry-rule" aria-hidden />
       </div>
 
@@ -86,6 +88,8 @@ export function EntryPage({ entry, doc, look }: { entry: WorldRecord; doc: World
         <Relations entry={entry} doc={doc} />
 
         {kind !== 'strand' && <EventsSection entry={entry} doc={doc} />}
+
+        {kind === 'language' && <LanguageNames entry={entry} />}
 
         <section className="entry-section">
           <FreeWrite key={entry.id} entry={entry} />

@@ -627,3 +627,11 @@
     font-size: 0.75rem;
   }
 }
+
+/* The name tools under an entry's name (Stage 11). */
+@layer components {
+  .entry-name-tools {
+    margin-top: 0.35rem;
+    font-size: 0.92rem;
+  }
+}

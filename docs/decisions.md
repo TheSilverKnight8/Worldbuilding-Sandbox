@@ -726,6 +726,36 @@ The spec: the real-world calendar, dates to the day with BC; "as many timelines 
 | Expanding | Each age opens and closes (its arrow on the line, its arrow in the list, or **Expand / Collapse** beside them). A closed age hides what is dated inside it, unless another age it falls in is open; its band says how many are hidden. **Zoom to it** fills the line with an age. |
 | Beside it | **New event** and **New age**; the selected event or age, with its name and dates (the same editors as its page), **Open the page** and **Delete**; a selected founding date links to its entry. Events and ages without their dates wait under "Not on the timeline yet". The founding-dates switch is above the timeline. |
 
+## Languages and names (Stage 11)
+
+The spec: a language stores general rules (common and avoided letters or sounds, syllable patterns, stress, example names, free write); it checks names and can generate them, for settlements, nations, features and personal names (not landmarks); it is assigned to cultures and culture-adjacent groups. Caleb's answers:
+
+| Question | Caleb |
+| --- | --- |
+| How the rules drive names | Rules and examples: sounds and syllable patterns written in a simple form build names, the example names steer them; avoided sounds are never used. |
+| Kinds of name | Endings (or beginnings) per kind. |
+| Checking | Just a fit score. |
+| Where | On the language's page, and beside entry names. |
+| Who has a language | Cultures only (so not the spec's "culture-adjacent groups"). |
+| Which language for an entry's name | Through its culture: a culture's own; a settlement's or nation's dominant culture's; a feature's from the culture painted under it on the map, else picked. |
+| Stress | Shown with an accent in made names. |
+
+### Rules
+
+| Item | Choice |
+| --- | --- |
+| Fields | The language's fields stay free text, read in a simple form (the hints show it): sounds and avoided sounds separated by commas (a note such as "soft r" is left out); syllable patterns as C and V (CV, CVC, V) and a count ("two or three syllables"); stress as "on the first / second / second to last / last syllable"; example names separated by commas. New fields: endings, beginnings or words for each kind of name: "-holm" an ending, "Kar-" a beginning, "Mount" a word before the name. No format change. |
+| Missing parts | With no sounds, the examples' letter groups are the sounds; with no patterns, the examples' syllables; with no count, the examples' syllable counts (else two or three). |
+| Making names | Syllable by syllable from the patterns, a consonant sound for each C and a vowel sound for each V, sounds the examples use more often and letter pairs the examples have much more likely; after a vowel, a syllable starts with a consonant where the patterns allow; no tripled letters, no doubled vowel the examples lack, no avoided sound, no example name, at most ten letters before the ending. Where the stress is given, the stressed syllable's vowel gets an acute accent (Thessáro). One of the kind's endings, beginnings or words is added when it has any. |
+| Fit score | 0 to 100: how much of the name is the language's sounds (35%), whether its syllables read as its patterns and count (25%), and how many of its letter pairs the examples have (40%); each avoided sound in it costs 35. Accents and the kind's words (Mount) are ignored. 75 and up "fits well", 50 and up "fits somewhat", below "fits poorly". |
+
+### Where
+
+| Item | Choice |
+| --- | --- |
+| Language page | **Names**: pick the kind (settlement, nation, feature, personal name) and make ten; click one to copy it. A box checks any name. A language with no rules says what to fill in. |
+| Beside entry names | Under a settlement's, nation's, feature's or culture's name: its language (a link), the name's fit score, and suggestions of its kind (a culture's name is read like a nation's); clicking one makes it the name. A feature with no culture under it on the map offers a language to pick (not stored). An entry with no language through its culture shows nothing. |
+
 ## Data structure (agreed with Caleb)
 
 In `src/lib/world/types.ts`. Settled in Stage 1 because it is costly to change once material is entered.

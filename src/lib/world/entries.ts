@@ -106,12 +106,17 @@ export const FIELDS: Record<EntryKind, FieldDef[]> = {
     { key: 'founded', label: 'Founded', type: 'date' },
   ],
   culture: [{ key: 'language', label: 'Language', type: 'ref', to: ['language'] }],
+  // Stage 11: the name tools read these (src/lib/world/names.ts); the hints show the form they read.
   language: [
-    { key: 'sounds', label: 'Common letters or sounds', type: 'text', hint: 'e.g. th, ae, soft r' },
-    { key: 'avoid', label: 'Letters or sounds to avoid', type: 'text', hint: 'e.g. q, x, double vowels' },
-    { key: 'syllables', label: 'Typical syllable patterns', type: 'text', hint: 'e.g. CV, CVC; two or three syllables' },
-    { key: 'stress', label: 'Stress or emphasis', type: 'text', hint: 'e.g. on the first syllable' },
-    { key: 'examples', label: 'Example names', type: 'text', hint: 'e.g. Aldren, Thessa, Morvai' },
+    { key: 'sounds', label: 'Common letters or sounds', type: 'text', hint: 'Separated by commas, e.g. th, ae, r, l, k, a, e, o' },
+    { key: 'avoid', label: 'Letters or sounds to avoid', type: 'text', hint: 'Separated by commas, e.g. q, x, ee' },
+    { key: 'syllables', label: 'Typical syllable patterns', type: 'text', hint: 'C for a consonant sound, V for a vowel sound, e.g. CV, CVC, V; two or three syllables' },
+    { key: 'stress', label: 'Stress or emphasis', type: 'text', hint: 'e.g. on the first syllable, on the second to last syllable, on the last syllable (marked with an accent in made names)' },
+    { key: 'examples', label: 'Example names', type: 'text', hint: 'Separated by commas, e.g. Aldren, Thessa, Morvai' },
+    { key: 'settlementAffixes', label: 'Settlement endings or beginnings', type: 'text', hint: 'e.g. -holm, -by, Kar- (an ending, a beginning)' },
+    { key: 'nationAffixes', label: 'Nation endings or beginnings', type: 'text', hint: 'e.g. -ia, -mark' },
+    { key: 'featureAffixes', label: 'Feature words, endings or beginnings', type: 'text', hint: 'e.g. Mount, Lake, -wood (a word before the name, an ending)' },
+    { key: 'personalAffixes', label: 'Personal name endings or beginnings', type: 'text', hint: 'e.g. -ric, -a, Al-' },
   ],
   faction: [
     { key: 'type', label: 'Type', type: 'kind', list: 'faction' },
