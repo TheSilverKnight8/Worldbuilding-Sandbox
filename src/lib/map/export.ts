@@ -109,6 +109,15 @@ export async function heightmapImage(scene: Scene, width: number): Promise<{ blo
       px[i] = px[i + 1] = px[i + 2] = c >= 0 ? grey[c] : 0;
       px[i + 3] = 255;
     }
+  // The pixel holding each land polygon's middle gets its height exactly (a pixel's center seldom
+  // falls on the middle itself), so the highest point is white.
+  for (let c = 0; c < g.cellCount; c++) {
+    if (!scene.land[c]) continue;
+    const x = Math.min(width - 1, Math.max(0, Math.floor(g.centers[c * 2] * k)));
+    const y = Math.min(height - 1, Math.max(0, Math.floor(g.centers[c * 2 + 1] * k)));
+    const i = (y * width + x) * 4;
+    px[i] = px[i + 1] = px[i + 2] = Math.round(grey[c]);
+  }
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
