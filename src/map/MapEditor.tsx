@@ -271,9 +271,18 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
       if (KINDS[iconKind].group === 'terrain') return [make(cx, cy, base * (SIZED_BY_POLYGON.has(iconKind) ? polygonScale(graph)[c] : 1))];
       const out: PlacedIcon[] = [];
       for (let k = 0; k < plantDensity; k++) {
-        const a = Math.random() * Math.PI * 2;
-        const d = plantDensity > 1 ? Math.sqrt(Math.random()) * graph.spacing * 0.45 : 0;
-        out.push(make(cx + Math.cos(a) * d, cy + Math.sin(a) * d, base * (0.85 + Math.random() * 0.3)));
+        // Scattered over the polygon, but never over its edge (a plant standing in the next polygon would make that one count as taken).
+        let x = cx;
+        let y = cy;
+        for (let tries = 0; plantDensity > 1 && tries < 10; tries++) {
+          const a = Math.random() * Math.PI * 2;
+          const d = Math.sqrt(Math.random()) * graph.spacing * 0.45;
+          if (cellAt(graph, cx + Math.cos(a) * d, cy + Math.sin(a) * d) !== c) continue;
+          x = cx + Math.cos(a) * d;
+          y = cy + Math.sin(a) * d;
+          break;
+        }
+        out.push(make(x, y, base * (0.85 + Math.random() * 0.3)));
       }
       return out;
     },
