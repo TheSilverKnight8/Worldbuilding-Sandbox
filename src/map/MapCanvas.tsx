@@ -4,7 +4,7 @@ import { getMap, onMapChange } from '../lib/store';
 import type { SlotLook } from '../lib/map/biomes';
 import { cellOutline } from '../lib/map/cells';
 import { buildCoast, type Coast } from '../lib/map/coast';
-import { cellAt, type Graph } from '../lib/map/graph';
+import { cellAt, cellsNear, type Graph } from '../lib/map/graph';
 import { iconBox, iconHit, minPixels, onSpritesReady, placementLook, type Placement } from '../lib/map/icons';
 import { NoisyEdges } from '../lib/map/noisy';
 import { borderLine } from '../lib/map/borders';
@@ -13,7 +13,7 @@ import { riverAt, riverShapes, routeRiver, snapLine, type RiverShape } from '../
 import { mapIcons, placedToPlacement } from '../lib/map/scene';
 import type { Brush, MapPainter } from '../lib/map/paint';
 import { MapRenderer, type MapStyle, type Scene, type View } from '../lib/map/render';
-import { computeHeights } from '../lib/map/terrain';
+import { computeHeights, iconCell } from '../lib/map/terrain';
 import { loadMapFonts, measureContext, textAt, textOutline } from '../lib/map/text';
 import type { NodeTarget } from '../lib/map/nodes';
 import type { Cliff, Decoration, MapText, PlacedIcon, RegionLayer, River, Road } from '../lib/world/types';
@@ -22,18 +22,25 @@ import { decorationAt, decorationBox } from '../lib/map/decorations';
 import { nearRoads, roadAt, roadDrawings, roadLineBetween, roadPosition, snapRoad, snapWaterRoute, type RoadDrawing } from '../lib/map/roads';
 
 export type Tool = 'brush' | 'fill' | 'hand';
-/** In Icons mode: place new icons, or select any icon (the app's own ones included). */
-export type IconTool = 'place' | 'select';
-/** In Rivers mode: draw a river by hand, click a source to route one downhill, or select one. */
-export type RiverTool = 'draw' | 'route' | 'select';
-/** In Cliffs mode: draw a cliff along borders, or select one. */
-export type CliffTool = 'draw' | 'select';
-/** In Decorations mode: place a decoration anywhere, or select one (and drag it). */
-export type DecoTool = 'place' | 'select';
-/** In Roads mode: drag a road through polygon middles, click its points freehand, or select one (and mark a stretch of it). */
-export type RoadTool = 'polygons' | 'freehand' | 'select';
-/** In Text mode: add text (a click: straight; a drag: along the line dragged), or select and move it. */
-export type TextTool = 'add' | 'select';
+/** In Icons mode: place new icons (terrain and plants with a brush), select any icon (the app's own ones included), or erase icons with a brush. */
+export type IconTool = 'place' | 'select' | 'erase';
+/** In Rivers mode: draw a river by hand, click a source to route one downhill, select one, or erase the ones a brush touches. */
+export type RiverTool = 'draw' | 'route' | 'select' | 'erase';
+/** In Cliffs mode: draw a cliff along borders, select one, or erase the ones a brush touches. */
+export type CliffTool = 'draw' | 'select' | 'erase';
+/** In Decorations mode: place a decoration anywhere, select one (and drag it), or erase the ones a brush touches. */
+export type DecoTool = 'place' | 'select' | 'erase';
+/** In Roads mode: drag a road through polygon middles, click its points freehand, select one (and mark a stretch of it), or erase the ones a brush touches. */
+export type RoadTool = 'polygons' | 'freehand' | 'select' | 'erase';
+/** In Text mode: add text (a click: straight; a drag: along the line dragged), select and move it, or erase the text a brush touches. */
+export type TextTool = 'add' | 'select' | 'erase';
+/** A brush stroke (icon brush, erase): its first dab, the ones as it moves, and its end. */
+export type StrokePhase = 'start' | 'move' | 'end';
+/** What an erase dab touched: the IDs of the mode's things, and (in Icons mode) the keys of the app's own icons. */
+export interface Erased {
+  ids: string[];
+  autos: string[];
+}
 
 /** What is under the cursor: map position (map units), the cell, and what is there. */
 export interface Hover {
@@ -45,6 +52,17 @@ export interface Hover {
   biomeSlot: number;
   /** Final elevation in meters (land only). */
   elevation: number;
+}
+
+/** Whether (x, y) is inside the polygon given by its corners. */
+function insidePolygon(pts: readonly (readonly number[])[], x: number, y: number) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i];
+    const [xj, yj] = pts[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }
 
 export interface MapCanvasHandle {
@@ -130,6 +148,12 @@ interface Props {
   onPick: (h: Hover) => void;
   onZoom: (scale: number) => void;
   onPlaceIcon: (x: number, y: number) => void;
+  /** Icons mode, Place: the icon chosen is put on with a brush (terrain and plants, Caleb) rather than one click at a time. */
+  iconBrush: boolean;
+  /** The polygons under each dab of an icon brush stroke. */
+  onIconBrush: (cells: number[], phase: StrokePhase) => void;
+  /** What each dab of an erase stroke touches (in the mode shown). */
+  onErase: (hit: Erased, phase: StrokePhase) => void;
   onSelectIcon: (id: string | null) => void;
   onMoveIcon: (id: string, x: number, y: number) => void;
   /** Takes over an icon the app drew by itself (it becomes a placed icon); returns the new icon's ID. `meters` is the ground's height under it. */
@@ -139,6 +163,8 @@ interface Props {
 const MAX_SCALE = 60;
 /** After zooming or panning stops for this long, the map is drawn again at full quality. */
 const SETTLE_MS = 110;
+/** After zooming, a little longer: a wheel's notches come further apart than a drag's moves, and the map should not be drawn again between them (Caleb). */
+const ZOOM_SETTLE_MS = 260;
 
 /** A seed for the little wander of a river routed from (x, y), so routing the same spot twice comes out the same. */
 
@@ -157,9 +183,15 @@ export function MapCanvas(props: Props) {
   /** The view the canvas was last drawn at. Until the next full drawing, the canvas is moved and scaled to match the current view. */
   const [drawn, setDrawn] = useState<View | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  /** The map point under the cursor (for the highlight of what the tool works on). */
+  const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
+  /** An icon brush or erase stroke: where its last dab was. */
+  const strokeLast = useRef<{ x: number; y: number } | null>(null);
+  /** Cliffs as drawn, worked out once per erase stroke. */
+  const cliffLines = useRef<{ id: string; pts: [number, number][] }[] | null>(null);
   const [hoverCell, setHoverCell] = useState(-1);
   const [space, setSpace] = useState(false);
-  const drag = useRef<{ kind: 'pan' | 'paint' | 'icon' | 'river' | 'cliff' | 'text' | 'move-text' | 'road' | 'mark' | 'deco'; x: number; y: number; vx: number; vy: number; id?: string; ox?: number; oy?: number } | null>(null);
+  const drag = useRef<{ kind: 'pan' | 'paint' | 'stroke' | 'icon' | 'river' | 'cliff' | 'text' | 'move-text' | 'road' | 'mark' | 'deco'; x: number; y: number; vx: number; vy: number; id?: string; ox?: number; oy?: number } | null>(null);
   /** While an icon is dragged: its new position (committed when the drag ends). */
   const [moving, setMoving] = useState<{ id: string; x: number; y: number } | null>(null);
   /** Nodes mode: the icon or text under the cursor. */
@@ -275,7 +307,10 @@ export function MapCanvas(props: Props) {
     const b = builtFrom.current;
     const roadArt = deriveRoads();
     if (!map || (!iconsStale.current && b && b.placed === l.placed && b.hidden === l.hidden && b.shapes === l.shapes && b.cliffs === l.cliffs && b.roads === roadArt)) return icons.current;
-    let all = mapIcons(map.graph, map.land, map.biome, l.looks, seed, l.placed, l.hidden, l.shapes, l.cliffs, derive().falls);
+    // Icons on polygons the stroke under way has turned into water are not drawn (they are taken away when it ends).
+    const drowned = painter.drowned();
+    const placedNow = drowned.size ? l.placed.filter((i) => !drowned.has(iconCell(graph, i))) : l.placed;
+    let all = mapIcons(map.graph, map.land, map.biome, l.looks, seed, placedNow, l.hidden, l.shapes, l.cliffs, derive().falls);
     // A biome's plants are kept off the roads.
     if (roadArt.length) {
       const near = nearRoads(roadArt, graph.spacing);
@@ -285,7 +320,7 @@ export function MapCanvas(props: Props) {
     iconsStale.current = false;
     builtFrom.current = { placed: l.placed, hidden: l.hidden, shapes: l.shapes, cliffs: l.cliffs, roads: roadArt };
     return all;
-  }, [seed, derive, deriveRoads, graph]);
+  }, [seed, derive, deriveRoads, graph, painter]);
 
   /** Everything drawn on the map now: what the canvas draws, and what an exported image shows. */
   const currentScene = useCallback((): Scene | null => {
@@ -324,10 +359,16 @@ export function MapCanvas(props: Props) {
   }, [draw]);
 
   /** Draws once zooming or panning has paused. */
-  const drawSettled = useCallback(() => {
-    window.clearTimeout(settle.current);
-    settle.current = window.setTimeout(draw, SETTLE_MS);
-  }, [draw]);
+  const drawSettled = useCallback(
+    (ms = SETTLE_MS) => {
+      window.clearTimeout(settle.current);
+      settle.current = window.setTimeout(() => {
+        settle.current = 0;
+        draw();
+      }, ms);
+    },
+    [draw],
+  );
 
   useEffect(() => {
     try {
@@ -379,7 +420,10 @@ export function MapCanvas(props: Props) {
 
   // Icon drawings made in the background are ready: draw again.
   useEffect(() => {
-    onSpritesReady(() => drawSoon());
+    // Sprites made in the background: draw again, unless the view is still moving (it is drawn once it settles).
+    onSpritesReady(() => {
+      if (!settle.current) drawSoon();
+    });
     return () => onSpritesReady(null);
   }, [drawSoon]);
 
@@ -392,7 +436,12 @@ export function MapCanvas(props: Props) {
       live = false;
     };
   }, [drawSoon]);
-  useEffect(() => drawSettled(), [view, drawSettled]);
+  const lastScale = useRef(view.scale);
+  useEffect(() => {
+    const zoomed = view.scale !== lastScale.current;
+    lastScale.current = view.scale;
+    drawSettled(zoomed ? ZOOM_SETTLE_MS : SETTLE_MS);
+  }, [view, drawSettled]);
 
   const fit = useCallback(() => {
     const el = box.current;
@@ -499,6 +548,71 @@ export function MapCanvas(props: Props) {
     return { kind: 'icon', id: hit.placed ?? hit.auto ?? '', placed: !!hit.placed, hit };
   };
 
+  /** The tool shown is an erase brush (Caleb: in each mode, for that mode's things). */
+  const erasing = (iconMode && iconTool === 'erase') || (riverMode && riverTool === 'erase') || (cliffMode && cliffTool === 'erase') || (roadMode && roadTool === 'erase') || (textMode && textTool === 'erase') || (decoMode && decoTool === 'erase');
+  /** The tool shown is the icon brush (terrain and plants, Caleb). */
+  const iconBrushing = iconMode && iconTool === 'place' && props.iconBrush;
+
+  /** The polygons a brush at (x, y) works on: those whose middle is inside it, and the one under its center (as painting does). */
+  const cellsUnder = (x: number, y: number, r: number) => {
+    const out: number[] = [];
+    cellsNear(graph, x, y, r, (c) => out.push(c));
+    const under = cellAt(graph, x, y);
+    if (under >= 0 && !out.includes(under)) out.push(under);
+    return out;
+  };
+
+  /** What an erase brush at (x, y) touches, in the mode shown (Caleb: a river, cliff or road it touches goes whole). */
+  const erasedAt = (x: number, y: number): Erased => {
+    const r = Math.max(brush.radius, graph.spacing * 0.3);
+    const near = (pts: Iterable<readonly [number, number] | readonly number[]>) => {
+      for (const q of pts) if (Math.hypot(q[0] - x, q[1] - y) <= r) return true;
+      return false;
+    };
+    const ids: string[] = [];
+    const autos: string[] = [];
+    if (iconMode) {
+      // Any icon whose ground point is under the brush: placed ones by ID, the app's own by key.
+      for (const q of buildIcons()) {
+        if (Math.hypot(q.x - x, q.y - y) > r) continue;
+        if (q.placed) ids.push(q.placed);
+        else if (q.auto) autos.push(q.auto);
+      }
+    } else if (riverMode) {
+      for (const sh of shapes) if (near(sh.pts)) ids.push(sh.id);
+    } else if (cliffMode) {
+      cliffLines.current ??= cliffs.map((c) => ({ id: c.id, pts: c.vertices.length > 1 ? borderLine(graph, noisy, c.vertices).pts : [] }));
+      for (const c of cliffLines.current) if (near(c.pts)) ids.push(c.id);
+    } else if (roadMode) {
+      // Roads, or maritime routes when Maritime is picked.
+      for (const d of deriveRoads()) if (!!d.water === props.roadWater && near(d.line)) ids.push(d.id);
+    } else if (textMode) {
+      for (const t of texts) {
+        const o = textOutline(measureContext(), t, graph.spacing);
+        if (Math.hypot(t.x - x, t.y - y) <= r || near(o) || insidePolygon(o, x, y)) ids.push(t.id);
+      }
+    } else if (decoMode) {
+      for (const d of decorations) {
+        const b = decorationBox(d);
+        if (Math.hypot(Math.max(b.x0, Math.min(x, b.x1)) - x, Math.max(b.y0, Math.min(y, b.y1)) - y) <= r) ids.push(d.id);
+      }
+    }
+    return { ids, autos };
+  };
+
+  /** The polygons the icon brush works on: as a painting brush's, except that at its smallest it is just the polygon under it, so a single icon can be placed. */
+  const iconCellsUnder = (x: number, y: number) => {
+    if (brush.radius > graph.spacing * 0.55) return cellsUnder(x, y, brush.radius);
+    const c = cellAt(graph, x, y);
+    return c >= 0 ? [c] : [];
+  };
+
+  /** One dab of an icon brush or erase stroke. */
+  const strokeDab = (x: number, y: number, phase: StrokePhase) => {
+    if (erasing) props.onErase(erasedAt(x, y), phase);
+    else props.onIconBrush(iconCellsUnder(x, y), phase);
+  };
+
   const onPointerDown = (e: React.PointerEvent) => {
     if (error) return;
     const pan = e.button === 1 || (e.button === 0 && (tool === 'hand' || space));
@@ -515,6 +629,15 @@ export function MapCanvas(props: Props) {
     if (e.altKey) {
       const h = hoverAt(e.clientX, e.clientY);
       if (h) onPick(h);
+      return;
+    }
+    if (erasing || iconBrushing) {
+      if (p.x < 0 || p.y < 0 || p.x > graph.width || p.y > graph.height) return;
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      drag.current = { kind: 'stroke', x: e.clientX, y: e.clientY, vx: 0, vy: 0 };
+      strokeLast.current = { x: p.x, y: p.y };
+      cliffLines.current = null;
+      strokeDab(p.x, p.y, 'start');
       return;
     }
     if (riverMode) {
@@ -657,9 +780,23 @@ export function MapCanvas(props: Props) {
     }
     const h = hoverAt(e.clientX, e.clientY);
     setHoverCell(h ? h.cell : -1);
+    setHoverPoint(h ? { x: h.x, y: h.y } : null);
     onHover(h);
     const d = drag.current;
     if (!d) return;
+    if (d.kind === 'stroke') {
+      // Dabs close enough together to leave no gaps.
+      const p = toMap(e.clientX, e.clientY);
+      const last = strokeLast.current;
+      if (!last) return;
+      const step = Math.max(Math.max(brush.radius, graph.spacing * 0.3) * 0.35, graph.spacing * 0.3);
+      const dist = Math.hypot(p.x - last.x, p.y - last.y);
+      if (dist < step) return;
+      const n = Math.floor(dist / step);
+      for (let k = 1; k <= n; k++) strokeDab(last.x + ((p.x - last.x) * k) / n, last.y + ((p.y - last.y) * k) / n, 'move');
+      strokeLast.current = { x: p.x, y: p.y };
+      return;
+    }
     if (d.kind === 'pan') setView((v) => ({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y }));
     else if (d.kind === 'move-text' && d.id) {
       const p = toMap(e.clientX, e.clientY);
@@ -692,6 +829,14 @@ export function MapCanvas(props: Props) {
 
   const onPointerUp = () => {
     const d = drag.current;
+    if (d?.kind === 'stroke') {
+      if (erasing) props.onErase({ ids: [], autos: [] }, 'end');
+      else props.onIconBrush([], 'end');
+      strokeLast.current = null;
+      cliffLines.current = null;
+      drag.current = null;
+      return;
+    }
     if (d?.kind === 'paint') {
       painter.end();
       // The stroke is done: draw the full look (shading, waves, soft blending) again.
@@ -766,8 +911,70 @@ export function MapCanvas(props: Props) {
     transform = `translate(${view.x - k * drawn.x}px, ${view.y - k * drawn.y}px) scale(${k})`;
   }
 
+  // What the tool works on, outlined under the cursor (Caleb): whole polygons where it paints or
+  // places on polygons (a brush: every polygon in its circle), the polygon edge under the cursor
+  // where it draws along borders (rivers, cliffs), nothing where it works on things (text,
+  // decorations, nodes, freehand roads, selecting, erasing).
+  const highlight: 'brush' | 'cell' | 'edge' | null = (() => {
+    if (tool === 'hand' || space) return null;
+    if (iconMode) return iconTool === 'place' ? (props.iconBrush ? 'brush' : 'cell') : null;
+    if (riverMode) return riverTool === 'draw' || riverTool === 'route' ? 'edge' : null;
+    if (cliffMode) return cliffTool === 'draw' ? 'edge' : null;
+    if (roadMode) return roadTool === 'polygons' ? 'cell' : null;
+    if (textMode || decoMode || nodeMode) return null;
+    return tool === 'fill' ? 'cell' : 'brush';
+  })();
   // The outline of the cell under the cursor: its wiggly edges, as the map draws them.
-  const hoverShape = useMemo(() => (hoverCell < 0 ? null : cellOutline(graph, noisy, hoverCell)), [hoverCell, graph, noisy]);
+  const hoverShape = useMemo(() => (hoverCell < 0 || highlight !== 'cell' ? null : cellOutline(graph, noisy, hoverCell)), [hoverCell, graph, noisy, highlight]);
+  // A brush: the polygons it works on, their outer edge strong and the edges between them light.
+  const hoverBrush = useMemo(() => {
+    if (highlight !== 'brush' || !hoverPoint) return null;
+    const cells = new Set(iconMode ? iconCellsUnder(hoverPoint.x, hoverPoint.y) : cellsUnder(hoverPoint.x, hoverPoint.y, brush.radius));
+    const line = (e: number) => {
+      const q = noisy.get(e);
+      let d = '';
+      for (let i = 0; i < q.length; i += 2) d += `${i ? 'L' : 'M'}${(view.x + q[i] * view.scale).toFixed(1)},${(view.y + q[i + 1] * view.scale).toFixed(1)}`;
+      return d;
+    };
+    let outer = '';
+    let inner = '';
+    for (const c of cells)
+      for (let k = graph.cellEdgeStart[c]; k < graph.cellEdgeStart[c + 1]; k++) {
+        const e = graph.cellEdges[k];
+        const o = graph.edges[e * 4 + 2] === c ? graph.edges[e * 4 + 3] : graph.edges[e * 4 + 2];
+        if (o >= 0 && cells.has(o)) {
+          if (c < o) inner += line(e);
+        } else outer += line(e);
+      }
+    return { outer, inner, count: cells.size };
+  }, [highlight, hoverPoint, brush.radius, graph, noisy, view]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Rivers and cliffs: the polygon edge nearest the cursor, the one a stroke would follow.
+  const hoverEdge = useMemo(() => {
+    if (highlight !== 'edge' || !hoverPoint || hoverCell < 0) return null;
+    const { x, y } = hoverPoint;
+    let best = -1;
+    let bd = Infinity;
+    for (let k = graph.cellEdgeStart[hoverCell]; k < graph.cellEdgeStart[hoverCell + 1]; k++) {
+      const e = graph.cellEdges[k];
+      const ax = graph.vertices[graph.edges[e * 4] * 2];
+      const ay = graph.vertices[graph.edges[e * 4] * 2 + 1];
+      const bx = graph.vertices[graph.edges[e * 4 + 1] * 2];
+      const by = graph.vertices[graph.edges[e * 4 + 1] * 2 + 1];
+      const dx = bx - ax;
+      const dy = by - ay;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+      const d = Math.hypot(x - (ax + dx * t), y - (ay + dy * t));
+      if (d < bd) {
+        bd = d;
+        best = e;
+      }
+    }
+    if (best < 0) return null;
+    const q = noisy.get(best);
+    const pts: string[] = [];
+    for (let i = 0; i < q.length; i += 2) pts.push(`${(view.x + q[i] * view.scale).toFixed(1)},${(view.y + q[i + 1] * view.scale).toFixed(1)}`);
+    return pts.join(' ');
+  }, [highlight, hoverPoint, hoverCell, graph, noisy, view]);
   const hoverOutline = useMemo(() => {
     if (!hoverShape) return null;
     const pts: string[] = [];
@@ -843,7 +1050,8 @@ export function MapCanvas(props: Props) {
     ? [...shownIcons.filter((i) => i.entry).map((i) => [i.x, i.y] as [number, number]), ...shownTexts.filter((t) => t.entry).map(underText)].map(([x, y]) => ({ x: view.x + x * view.scale, y: view.y + y * view.scale }))
     : [];
   const panning = tool === 'hand' || space;
-  const showBrush = cursor && !panning && !iconMode && !riverMode && !cliffMode && !roadMode && !decoMode && !textMode && !nodeMode && tool === 'brush' && !error;
+  // The brush's circle: painting, the icon brush, and the erase brushes.
+  const showBrush = cursor && !panning && !error && (erasing || iconBrushing || (!iconMode && !riverMode && !cliffMode && !roadMode && !decoMode && !textMode && !nodeMode && tool === 'brush'));
   // The selected road (a dashed line along it), the stretch marked on it, and a freehand road being clicked out.
   const selectedRoadArt = roadMode && selectedRoad ? deriveRoads().find((d) => d.id === selectedRoad) : undefined;
   const selectedRoadLine = selectedRoadArt ? selectedRoadArt.line.map(([x, y]) => toScreen([x, y])).join(' ') : null;
@@ -867,7 +1075,7 @@ export function MapCanvas(props: Props) {
       ref={box}
       className="relative h-full w-full touch-none overflow-hidden select-none"
       style={{
-        cursor: panning ? (drag.current?.kind === 'pan' ? 'grabbing' : 'grab') : decoMode ? (decoTool === 'place' ? 'copy' : drag.current?.kind === 'deco' ? 'grabbing' : 'default') : roadMode ? (roadTool === 'select' ? 'default' : 'crosshair') : riverMode ? (riverTool === 'select' ? 'default' : 'crosshair') : cliffMode ? (cliffTool === 'select' ? 'default' : 'crosshair') : textMode ? (textTool === 'select' ? (drag.current?.kind === 'move-text' ? 'grabbing' : 'default') : 'text') : nodeMode ? (hoverItem ? 'pointer' : 'default') : iconMode ? (drag.current?.kind === 'icon' ? 'grabbing' : iconTool === 'select' ? 'default' : 'copy') : tool === 'fill' ? 'cell' : showBrush ? 'none' : 'crosshair',
+        cursor: panning ? (drag.current?.kind === 'pan' ? 'grabbing' : 'grab') : showBrush ? 'none' : decoMode ? (decoTool === 'place' ? 'copy' : drag.current?.kind === 'deco' ? 'grabbing' : 'default') : roadMode ? (roadTool === 'select' ? 'default' : 'crosshair') : riverMode ? (riverTool === 'select' ? 'default' : 'crosshair') : cliffMode ? (cliffTool === 'select' ? 'default' : 'crosshair') : textMode ? (textTool === 'select' ? (drag.current?.kind === 'move-text' ? 'grabbing' : 'default') : 'text') : nodeMode ? (hoverItem ? 'pointer' : 'default') : iconMode ? (drag.current?.kind === 'icon' ? 'grabbing' : iconTool === 'select' ? 'default' : 'copy') : tool === 'fill' ? 'cell' : showBrush ? 'none' : 'crosshair',
       }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -877,6 +1085,7 @@ export function MapCanvas(props: Props) {
       onPointerLeave={() => {
         setCursor(null);
         setHoverCell(-1);
+        setHoverPoint(null);
         onHover(null);
       }}
       onContextMenu={(e) => e.preventDefault()}
@@ -884,6 +1093,13 @@ export function MapCanvas(props: Props) {
       <canvas ref={canvas} className="pointer-events-none absolute inset-0 h-full w-full origin-top-left" style={{ transform }} />
       <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" aria-hidden>
         {hoverOutline && <polygon points={hoverOutline} fill="none" stroke="#fc3f3f" strokeWidth={1.6} strokeLinejoin="round" data-testid="hover-cell" />}
+        {hoverBrush && (
+          <g data-testid="hover-cells" data-count={hoverBrush.count}>
+            <path d={hoverBrush.inner} fill="none" stroke="#fc3f3f" strokeOpacity={0.4} strokeWidth={1} strokeLinejoin="round" />
+            <path d={hoverBrush.outer} fill="none" stroke="#fc3f3f" strokeWidth={1.6} strokeLinejoin="round" />
+          </g>
+        )}
+        {hoverEdge && <polyline points={hoverEdge} fill="none" stroke="#fc3f3f" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" data-testid="hover-edge" />}
         {draft && draft.length > 1 && (
           <polyline points={draft.map(([x, y]) => `${(view.x + x * view.scale).toFixed(1)},${(view.y + y * view.scale).toFixed(1)}`).join(' ')} fill="none" stroke="#002657" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" data-testid="river-draft" />
         )}

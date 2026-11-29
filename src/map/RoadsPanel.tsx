@@ -36,12 +36,14 @@ const WATER_HELP: Record<RoadTool, string> = {
   polygons: 'Drag along where the route runs: over the sea and lakes it goes through the middles of the water polygons you drag over; along a river it follows the river. Where you drag over other land, it runs straight across.',
   freehand: 'Click each point the route runs through, anywhere; double-click or press Enter to finish (Backspace takes back a point, Escape drops the route).',
   select: 'Click a road or maritime route to select it.',
+  erase: 'Brush over maritime routes to erase them: every one the brush touches goes, whole (roads are left alone; pick Road to erase roads). The brush size is set above the map; undo brings back what it took.',
 };
 
 const HELP: Record<RoadTool, string> = {
   polygons: 'Drag along where the road runs: it goes through the middles of the polygons you drag over, as in Nortantis, where settlements stand.',
   freehand: 'Click each point the road runs through, anywhere; double-click or press Enter to finish (Backspace takes back a point, Escape drops the road).',
   select: 'Click a road to select it. Then drag along it to mark a stretch, and pick what that stretch is beside the map.',
+  erase: 'Brush over roads to erase them: every road the brush touches goes, whole (maritime routes are left alone; pick Maritime to erase them). The brush size is set above the map; undo brings back what it took.',
 };
 
 /** A kind picker: Automatic (what the map makes of it), or a kind set by hand. */

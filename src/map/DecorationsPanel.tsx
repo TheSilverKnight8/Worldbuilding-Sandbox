@@ -60,6 +60,7 @@ const sizeLabel = (k: DecorationKind) => (k === 'scale' ? 'Longest length' : 'Wi
 const HELP: Record<DecoTool, string> = {
   place: 'Click anywhere on the map, land or sea, to place it there.',
   select: 'Click a decoration to select it; drag it to move it.',
+  erase: 'Brush over decorations to erase them: every one the brush touches goes. The brush size is set above the map; undo brings back what it took.',
 };
 
 /** Beside the map in Decorations mode: what to place next, and the selected decoration's settings. */

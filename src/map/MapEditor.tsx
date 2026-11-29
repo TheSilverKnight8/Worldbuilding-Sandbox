@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useLocation, useNavigate } from 'react-router';
 import { Flag, Hand, Layers, Maximize, PaintBucket, Paintbrush, Redo2, Route, Undo2 } from 'lucide-react';
 import { Input, Kbd, Segmented, cx } from '../components/ui';
-import { addEntry, emitMap, getMap, getMapVersion, mapEdited, regionSlotFor, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts } from '../lib/store';
+import { addEntry, emitMap, getMap, getMapVersion, getState, mapEdited, regionSlotFor, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts } from '../lib/store';
 import { defaultDecorationSize } from '../lib/map/decorations';
 import { DecorationsPanel, type DecoSettings } from './DecorationsPanel';
 import { NoisyEdges } from '../lib/map/noisy';
@@ -18,7 +18,7 @@ import { REGION_LAYERS, type RegionLayer } from '../lib/world/types';
 import { newId } from '../lib/ids';
 import { biomeFields, slotLooks, type SlotLook } from '../lib/map/biomes';
 import { cellAt, type Graph } from '../lib/map/graph';
-import { MapPainter, type Brush, type ElevationOp, type PaintMode } from '../lib/map/paint';
+import { MapPainter, type Brush, type CustomStep, type ElevationOp, type PaintMode } from '../lib/map/paint';
 import { OVERLAY, type MapStyle } from '../lib/map/render';
 import { variantsOf, type Placement } from '../lib/map/icons';
 import { cliffLength } from '../lib/map/cliffs';
@@ -32,7 +32,7 @@ import { BiomePanel } from './BiomePanel';
 import { IconsPanel, type IconSettings } from './IconsPanel';
 import { CliffsPanel } from './CliffsPanel';
 import { ExportMenu } from './ExportMenu';
-import { MapCanvas, type CliffTool, type DecoTool, type Hover, type IconTool, type MapCanvasHandle, type RiverTool, type RoadTool, type TextTool, type Tool } from './MapCanvas';
+import { MapCanvas, type CliffTool, type DecoTool, type Erased, type Hover, type IconTool, type MapCanvasHandle, type RiverTool, type RoadTool, type StrokePhase, type TextTool, type Tool } from './MapCanvas';
 import { RiversPanel } from './RiversPanel';
 
 type Mode = PaintMode | 'rivers' | 'cliffs' | 'roads' | 'icons' | 'text' | 'decorations' | 'nodes';
@@ -45,10 +45,28 @@ const NO_ROADS: Road[] = [];
 /** A size in km: whole km above 10, one decimal below. */
 const kmShort = (n: number) => (n >= 10 ? `${Math.round(n).toLocaleString()} km` : `${n.toFixed(1)} km`);
 
+/**
+ * Icons standing on polygons a stroke or fill has just turned into water are taken away (Caleb:
+ * icons disappear when water is drawn over them); undoing the stroke brings them back with the land.
+ */
+function drownIcons(cells: number[]): CustomStep | null {
+  const open = getState().open;
+  const m = open.kind === 'ready' ? open.world.map : null;
+  const data = getMap();
+  if (!m || !data) return null;
+  const gone = new Set(cells);
+  const before = m.icons;
+  const after = before.filter((i) => !gone.has(iconCell(data.graph, i)));
+  if (after.length === before.length) return null;
+  const hidden = m.hiddenAuto;
+  setPlacedIcons(after, hidden);
+  return { undo: () => setPlacedIcons(before, hidden), redo: () => setPlacedIcons(after, hidden) };
+}
+
 /** The map work area: toolbar on top, the map in the middle with a panel beside it, a readout at the bottom. */
 /** The map editor. While `active` is false (the Entries view is shown instead) it stays as it was but takes no keys. */
 export function MapEditor({ world, map, graph, active = true }: { world: WorldDoc; map: MapInfo; graph: Graph; active?: boolean }) {
-  const painter = useMemo(() => new MapPainter(getMap, (what) => emitMap(what), mapEdited), []);
+  const painter = useMemo(() => new MapPainter(getMap, (what) => emitMap(what), mapEdited, drownIcons), []);
   const canUndo = useSyncExternalStore(
     (fn) => painter.subscribe(fn),
     () => painter.canUndo,
@@ -230,6 +248,113 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
     changeIcons(map.icons.filter((i) => i.id !== selectedIcon));
     setSelectedIcon(null);
   }, [selectedIcon, map.icons, changeIcons]);
+
+  // ------------------------------------------------------------ icon brush (Caleb: terrain and plants with a brush, as Nortantis)
+
+  /** Terrain and plants are put on with a brush; settlements and waterfalls one click at a time. */
+  const iconBrush = KINDS[iconKind].group === 'terrain' || KINDS[iconKind].group === 'plants';
+  /** Plants a polygon gets from the plant brush (Caleb: a density setting, as Nortantis's tree brush). */
+  const [plantDensity, setPlantDensity] = useState(3);
+  /** The icon brush stroke under way: the icons before it, as they are now, and the polygons that have an icon. */
+  const iconStroke = useRef<{ before: PlacedIcon[]; icons: PlacedIcon[]; taken: Set<number> } | null>(null);
+  /** New icons of the kind chosen for polygon c: a terrain icon in its middle, sized by the polygon; plants scattered over it, as a biome's are. */
+  const iconsFor = useCallback(
+    (c: number): PlacedIcon[] => {
+      const cx = graph.centers[c * 2];
+      const cy = graph.centers[c * 2 + 1];
+      const base = Math.max(0.05, iconSettings.sizeKm / kmPerUnit);
+      const make = (x: number, y: number, size: number): PlacedIcon => {
+        const icon: PlacedIcon = { id: newId(), kind: iconKind, x, y: y + footOffset(iconKind, size, graph.spacing), size, variant: Math.floor(Math.random() * variantsOf(iconKind)) };
+        if (iconSettings.meters !== undefined && KINDS[iconKind].meters) icon.meters = iconSettings.meters;
+        return icon;
+      };
+      if (KINDS[iconKind].group === 'terrain') return [make(cx, cy, base * (SIZED_BY_POLYGON.has(iconKind) ? polygonScale(graph)[c] : 1))];
+      const out: PlacedIcon[] = [];
+      for (let k = 0; k < plantDensity; k++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = plantDensity > 1 ? Math.sqrt(Math.random()) * graph.spacing * 0.45 : 0;
+        out.push(make(cx + Math.cos(a) * d, cy + Math.sin(a) * d, base * (0.85 + Math.random() * 0.3)));
+      }
+      return out;
+    },
+    [graph, iconKind, iconSettings, kmPerUnit, plantDensity],
+  );
+  /** A dab of the icon brush: each land polygon under it with no icon yet (Caleb: only empty polygons) gets icons of the kind chosen. One stroke is one undo step. */
+  const brushIcons = useCallback(
+    (cells: number[], phase: StrokePhase) => {
+      const data = getMap();
+      const open = getState().open;
+      const now = open.kind === 'ready' ? open.world.map?.icons : undefined;
+      if (!data || !now) return;
+      if (phase === 'start') iconStroke.current = { before: now, icons: now, taken: new Set(now.map((i) => iconCell(graph, i))) };
+      const st = iconStroke.current;
+      if (!st) return;
+      if (phase === 'end') {
+        iconStroke.current = null;
+        const { before, icons } = st;
+        if (icons !== before) painter.push({ undo: () => setPlacedIcons(before), redo: () => setPlacedIcons(icons) });
+        return;
+      }
+      const added: PlacedIcon[] = [];
+      for (const c of cells) {
+        if (!data.land[c] || st.taken.has(c)) continue;
+        st.taken.add(c);
+        added.push(...iconsFor(c));
+      }
+      if (!added.length) return;
+      st.icons = [...st.icons, ...added];
+      setPlacedIcons(st.icons);
+    },
+    [graph, iconsFor, painter],
+  );
+
+  // ------------------------------------------------------------ erasing (Caleb: an erase brush in each mode, for that mode's things)
+
+  /** The erase stroke under way: how to put back what was there before it, and whether it took anything. */
+  const eraseStroke = useRef<{ restore: () => void; took: boolean } | null>(null);
+  const erase = useCallback(
+    (hit: Erased, phase: StrokePhase) => {
+      const open = getState().open;
+      const m = open.kind === 'ready' ? open.world.map : null;
+      if (!m) return;
+      if (phase === 'start') {
+        const { icons, hiddenAuto, rivers, cliffs, roads, texts, decorations } = m;
+        const restore =
+          mode === 'icons' ? () => setPlacedIcons(icons, hiddenAuto) : mode === 'rivers' ? () => setRivers(rivers) : mode === 'cliffs' ? () => setCliffs(cliffs) : mode === 'roads' ? () => setRoads(roads) : mode === 'text' ? () => setTexts(texts) : () => setDecorations(decorations);
+        eraseStroke.current = { restore, took: false };
+      }
+      const st = eraseStroke.current;
+      if (!st) return;
+      if (phase === 'end') {
+        eraseStroke.current = null;
+        if (!st.took) return;
+        // What is left, as it is now, to redo the stroke.
+        const after = getState().open;
+        const a = after.kind === 'ready' ? after.world.map : null;
+        if (!a) return;
+        const { icons, hiddenAuto, rivers, cliffs, roads, texts, decorations } = a;
+        const redo =
+          mode === 'icons' ? () => setPlacedIcons(icons, hiddenAuto) : mode === 'rivers' ? () => setRivers(rivers) : mode === 'cliffs' ? () => setCliffs(cliffs) : mode === 'roads' ? () => setRoads(roads) : mode === 'text' ? () => setTexts(texts) : () => setDecorations(decorations);
+        painter.push({ undo: st.restore, redo });
+        return;
+      }
+      if (!hit.ids.length && !hit.autos.length) return;
+      const gone = new Set(hit.ids);
+      st.took = true;
+      if (mode === 'icons') {
+        const hidden = hit.autos.length ? [...new Set([...m.hiddenAuto, ...hit.autos])] : m.hiddenAuto;
+        setPlacedIcons(
+          m.icons.filter((i) => !gone.has(i.id)),
+          hidden,
+        );
+      } else if (mode === 'rivers') setRivers(m.rivers.filter((r) => !gone.has(r.id)));
+      else if (mode === 'cliffs') setCliffs(m.cliffs.filter((c) => !gone.has(c.id)));
+      else if (mode === 'roads') setRoads(m.roads.filter((r) => !gone.has(r.id)));
+      else if (mode === 'text') setTexts(m.texts.filter((t) => !gone.has(t.id)));
+      else if (mode === 'decorations') setDecorations(m.decorations.filter((d) => !gone.has(d.id)));
+    },
+    [mode, painter],
+  );
 
   const selectedSettings: IconSettings | null = selected
     ? { sizeKm: selected.size * kmPerUnit, meters: selected.meters ?? KINDS[selected.kind].meters?.value, angle: selected.angle ?? (KINDS[selected.kind].directional ? 180 : undefined), color: KINDS[selected.kind].group === 'settlements' ? (selected.color ?? DEFAULT_ROOF) : undefined }
@@ -623,6 +748,24 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
       })
     : [];
 
+  /** The brush's size: for painting, the icon brush and the erase brushes ([ and ] change it too). */
+  const sizeControl = (
+    <label className="flex items-center gap-2 text-sm text-muted" title="Brush size: [ and ]">
+      Size
+      <input
+        type="range"
+        className="slider w-24"
+        min={0}
+        max={100}
+        value={sizeStep}
+        aria-label="Brush size"
+        style={{ ['--fill' as string]: `${sizeStep}%` }}
+        onChange={(e) => setSizeStep(Number(e.target.value))}
+      />
+      <span className="w-16 font-mono text-xs text-ink">{kmShort(radius * 2 * kmPerUnit)}</span>
+    </label>
+  );
+
   return (
     <div className="flex h-full">
       <div className="flex min-w-0 flex-1 flex-col">
@@ -711,9 +854,11 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                   { value: 'draw', label: 'Draw', title: 'Drag to draw a river from its source to its mouth' },
                   { value: 'route', label: 'Route downhill', title: 'Click where a river starts: the app runs it downhill' },
                   { value: 'select', label: 'Select', title: 'Click a river to select it' },
+                  { value: 'erase', label: 'Erase', title: 'Brush over rivers to erase them' },
                 ]}
               />
-              <span className="text-sm text-muted">{riverTool === 'draw' ? 'Drag from the source to the mouth.' : riverTool === 'route' ? 'Click where the river starts.' : 'Click a river to select it.'}</span>
+              {riverTool === 'erase' && sizeControl}
+              <span className="min-w-0 truncate text-sm text-muted">{riverTool === 'draw' ? 'Drag from the source to the mouth.' : riverTool === 'route' ? 'Click where the river starts.' : riverTool === 'erase' ? 'Brush over rivers: each one touched goes.' : 'Click a river to select it.'}</span>
             </>
           ) : mode === 'decorations' ? (
             <>
@@ -724,9 +869,11 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 options={[
                   { value: 'place', label: 'Place', title: 'Click anywhere to place the decoration chosen beside the map' },
                   { value: 'select', label: 'Select', title: 'Click a decoration to select it; drag it to move it' },
+                  { value: 'erase', label: 'Erase', title: 'Brush over decorations to erase them' },
                 ]}
               />
-              <span className="text-sm text-muted">{decoTool === 'place' ? 'Click to place it.' : 'Click a decoration; drag to move it.'}</span>
+              {decoTool === 'erase' && sizeControl}
+              <span className="min-w-0 truncate text-sm text-muted">{decoTool === 'place' ? 'Click to place it.' : decoTool === 'erase' ? 'Brush over decorations: each one touched goes.' : 'Click a decoration; drag to move it.'}</span>
             </>
           ) : mode === 'roads' ? (
             <>
@@ -747,9 +894,11 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                   { value: 'polygons', label: 'On polygons', title: roadWater ? 'Drag along where a route runs: through the middles of the water polygons you drag over, and along rivers' : 'Drag along where a road runs: it goes through the middles of the polygons you drag over' },
                   { value: 'freehand', label: 'Freehand', title: 'Click each point of the road; double-click or press Enter to finish' },
                   { value: 'select', label: 'Select', title: 'Click a road to select it; drag along it to mark a stretch' },
+                  { value: 'erase', label: 'Erase', title: roadWater ? 'Brush over maritime routes to erase them' : 'Brush over roads to erase them' },
                 ]}
               />
-              <span className="text-sm text-muted">{roadTool === 'polygons' ? 'Drag along the road.' : roadTool === 'freehand' ? 'Click its points; double-click or Enter to finish.' : 'Click a road; drag along it to mark a stretch.'}</span>
+              {roadTool === 'erase' && sizeControl}
+              <span className="min-w-0 truncate text-sm text-muted">{roadTool === 'polygons' ? 'Drag along the road.' : roadTool === 'freehand' ? 'Click its points; double-click or Enter to finish.' : roadTool === 'erase' ? (roadWater ? 'Brush over maritime routes: each one touched goes.' : 'Brush over roads: each one touched goes.') : 'Click a road; drag along it to mark a stretch.'}</span>
             </>
           ) : mode === 'cliffs' ? (
             <>
@@ -760,9 +909,11 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 options={[
                   { value: 'draw', label: 'Draw', title: 'Drag along where a cliff runs; the drop is on the right of the way you drag' },
                   { value: 'select', label: 'Select', title: 'Click a cliff to select it' },
+                  { value: 'erase', label: 'Erase', title: 'Brush over cliffs to erase them' },
                 ]}
               />
-              <span className="text-sm text-muted">{cliffTool === 'draw' ? 'Drag along the cliff; the drop is on your right.' : 'Click a cliff to select it.'}</span>
+              {cliffTool === 'erase' && sizeControl}
+              <span className="min-w-0 truncate text-sm text-muted">{cliffTool === 'draw' ? 'Drag along the cliff; the drop is on your right.' : cliffTool === 'erase' ? 'Brush over cliffs: each one touched goes.' : 'Click a cliff to select it.'}</span>
             </>
           ) : mode === 'text' ? (
             <>
@@ -773,9 +924,11 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 options={[
                   { value: 'add', label: 'Add', title: 'Click to add text; drag along a line to add text that follows it' },
                   { value: 'select', label: 'Select', title: 'Click text to select it; drag it to move it' },
+                  { value: 'erase', label: 'Erase', title: 'Brush over text to erase it' },
                 ]}
               />
-              <span className="text-sm text-muted">{textTool === 'add' ? 'Click to add text, or drag along a line.' : 'Click text to select it; drag to move it.'}</span>
+              {textTool === 'erase' && sizeControl}
+              <span className="min-w-0 truncate text-sm text-muted">{textTool === 'add' ? 'Click to add text, or drag along a line.' : textTool === 'erase' ? 'Brush over text: each piece touched goes.' : 'Click text to select it; drag to move it.'}</span>
             </>
           ) : mode === 'nodes' ? (
             <span className="text-sm text-muted">Click an icon or text to make it a node, or to see the entry it stands for.</span>
@@ -786,11 +939,41 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 onChange={setIconTool}
                 size="sm"
                 options={[
-                  { value: 'place', label: 'Place', title: 'Click a polygon to place an icon in its middle; clicking one that has an icon gives it another drawing' },
+                  {
+                    value: 'place',
+                    label: 'Place',
+                    title: iconBrush ? 'Brush over polygons: each one with no icon yet gets the icon chosen' : 'Click a polygon to place an icon in its middle; clicking one that has an icon gives it another drawing',
+                  },
                   { value: 'select', label: 'Select', title: 'Click any icon to select it, the ones the app drew included' },
+                  { value: 'erase', label: 'Erase', title: 'Brush over icons to erase them, any kind' },
                 ]}
               />
-              <span className="text-sm text-muted">{iconTool === 'place' ? 'Click a polygon to place it there; click again for another drawing.' : 'Click any icon to select, move or resize it.'}</span>
+              {((iconTool === 'place' && iconBrush) || iconTool === 'erase') && sizeControl}
+              {iconTool === 'place' && KINDS[iconKind].group === 'plants' && (
+                <label className="flex items-center gap-2 text-sm text-muted" title="Plants put on each polygon">
+                  Density
+                  <input
+                    type="range"
+                    className="slider w-20"
+                    min={1}
+                    max={8}
+                    value={plantDensity}
+                    aria-label="Plant density"
+                    style={{ ['--fill' as string]: `${((plantDensity - 1) / 7) * 100}%` }}
+                    onChange={(e) => setPlantDensity(Number(e.target.value))}
+                  />
+                  <span className="w-20 font-mono text-xs text-ink">{plantDensity} a polygon</span>
+                </label>
+              )}
+              <span className="min-w-0 truncate text-sm text-muted">
+                {iconTool === 'place'
+                  ? iconBrush
+                    ? 'Brush over polygons with no icon yet.'
+                    : 'Click a polygon to place it there; click again for another drawing.'
+                  : iconTool === 'erase'
+                    ? 'Brush over icons to erase them.'
+                    : 'Click any icon to select, move or resize it.'}
+              </span>
             </>
           ) : (
             <>
@@ -805,20 +988,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                   <Hand className="size-4" />
                 </ToolButton>
               </div>
-              <label className="flex items-center gap-2 text-sm text-muted" title="Brush size: [ and ]">
-                Size
-                <input
-                  type="range"
-                  className="slider w-24"
-                  min={0}
-                  max={100}
-                  value={sizeStep}
-                  aria-label="Brush size"
-                  style={{ ['--fill' as string]: `${sizeStep}%` }}
-                  onChange={(e) => setSizeStep(Number(e.target.value))}
-                />
-                <span className="w-16 font-mono text-xs text-ink">{kmShort(radius * 2 * kmPerUnit)}</span>
-              </label>
+              {sizeControl}
             </>
           )}
           <div className="flex-1" />
@@ -896,6 +1066,9 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
             onSelectIcon={setSelectedIcon}
             onMoveIcon={moveIcon}
             onAdoptIcon={adoptIcon}
+            iconBrush={iconBrush}
+            onIconBrush={brushIcons}
+            onErase={erase}
           />
           {/* How the map is shown, over its top-right corner. */}
           <div className="absolute right-3 top-3 flex items-center gap-1.5 rounded-xl border border-line bg-surface/95 p-1 shadow-card">

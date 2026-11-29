@@ -217,7 +217,10 @@ export function IconsPanel({ kind, onKind, settings, onSettings, selected, selec
         <h2 className="label-caps mb-3 text-muted">New {KINDS[kind].label.toLowerCase()}</h2>
         <Settings kind={kind} settings={settings} onChange={onSettings} sizedByPolygon={SIZED_BY_POLYGON.has(kind)} />
         <p className="mt-3 text-xs text-muted">
-          With Place, click a polygon to place one in its middle, one per polygon: clicking a polygon that already has one gives it another drawing, or swaps it for the kind chosen. A polygon a neighbor&apos;s icon only reaches over can take its own; the one in front is drawn on top. With Select, click any icon, a biome&apos;s plants and the waterfalls on rivers included, to move, resize or delete it; it then stays as you leave it.
+          {KINDS[kind].group === 'terrain' || KINDS[kind].group === 'plants'
+            ? `With Place, brush over polygons: each one with no icon yet gets ${KINDS[kind].group === 'terrain' ? 'one in its middle, a different drawing each time' : 'plants scattered over it, as many as the density says'}; polygons that have icons are left alone. `
+            : 'With Place, click a polygon to place one in its middle, one per polygon: clicking a polygon that already has one gives it another drawing, or swaps it for the kind chosen. A polygon a neighbor\u2019s icon only reaches over can take its own; the one in front is drawn on top. '}
+          With Select, click any icon, a biome&apos;s plants and the waterfalls on rivers included, to move, resize or delete it; it then stays as you leave it. With Erase, brush over icons of any kind to erase them.
           {KINDS[kind].group === 'terrain' && ' Terrain icons shape the ground around them, and stay where you put them.'}
         </p>
       </section>

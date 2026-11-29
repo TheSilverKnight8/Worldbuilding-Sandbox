@@ -91,6 +91,7 @@ function WordsField({ text, multiline, onChange }: { text: MapText; multiline: b
 const HELP: Record<TextTool, string> = {
   add: 'Click the map to add text there, or drag along a line (a river, a range) to add text that follows it. Then type its words beside the map.',
   select: 'Click text to select it; drag it to move it.',
+  erase: 'Brush over text to erase it: every piece of text the brush touches goes. The brush size is set above the map; undo brings back what it took.',
 };
 
 /** Beside the map in Text mode: the kind of the next text, and the selected text's settings. */

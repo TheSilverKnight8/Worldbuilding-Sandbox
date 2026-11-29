@@ -51,6 +51,7 @@ function MetersField({ label, value, onChange }: { label: string; value: number;
 const HELP: Record<CliffTool, string> = {
   draw: 'Drag along where the cliff runs: it follows the polygon borders nearest your stroke. The drop is on the right of the way you drag (the short marks while you draw); a stroke that ends where it began makes a ring.',
   select: 'Click a cliff (its rim or its face) to select it.',
+  erase: 'Brush over cliffs to erase them: every cliff the brush touches goes, whole. The brush size is set above the map; undo brings back what it took.',
 };
 
 /** Beside the map in Cliffs mode: the next cliff's drop, and the selected cliff's settings. */

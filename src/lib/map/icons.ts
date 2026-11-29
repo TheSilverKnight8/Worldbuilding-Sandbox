@@ -217,6 +217,16 @@ let cachedPixels = 0;
 const pending = new Map<string, () => void>();
 let frameEnds = 0;
 let onReady: (() => void) | null = null;
+/**
+ * The frame being drawn, and the last frame each sprite was used in. Sprites used in this frame
+ * or the one before are never forgotten to make room (Caleb: zoomed far in, icons popped in and
+ * out as sprites made for one drawing pushed out the ones the next drawing needed); the budget
+ * gives way until they are no longer in use.
+ */
+let frameNo = 0;
+const usedIn = new Map<string, number>();
+/** A stand-in made at once when an icon has no sprite of any size yet, so it is never left out. */
+const STAND_IN = 64;
 
 /** Called once sprites asked for while drawing (and made later, so drawing stays quick) are ready: draw again. */
 export function onSpritesReady(fn: (() => void) | null) {
@@ -226,6 +236,7 @@ export function onSpritesReady(fn: (() => void) | null) {
 /** Starts drawing a frame: new sprites may be made during the next `ms` milliseconds; after that they are made in the background. */
 export function beginIconFrame(ms = 40) {
   frameEnds = performance.now() + ms;
+  frameNo++;
 }
 
 function makeSprite(kind: IconKind, variant: number, style: IconStyle, level: number, look: IconLook): Sprite {
@@ -269,12 +280,14 @@ const pixelsOf = (s: Sprite) => s.canvas.width * s.canvas.height * (s.mask ? 2 :
 
 function store(key: string, s: Sprite) {
   cache.set(key, s);
+  usedIn.set(key, frameNo);
   cachedPixels += pixelsOf(s);
-  // Forget the sprites used least recently once over budget.
+  // Forget the sprites used least recently once over budget, but never one in use.
   for (const [k, old] of cache) {
     if (cachedPixels <= BUDGET) break;
-    if (k === key) continue;
+    if (k === key || (usedIn.get(k) ?? -1) >= frameNo - 1) continue;
     cache.delete(k);
+    usedIn.delete(k);
     cachedPixels -= pixelsOf(old);
   }
 }
@@ -303,6 +316,7 @@ export function iconSprite(kind: IconKind, variant: number, style: IconStyle, px
   if (hit) {
     cache.delete(key);
     cache.set(key, hit);
+    usedIn.set(key, frameNo);
     return hit;
   }
   if (now || performance.now() < frameEnds) {
@@ -320,10 +334,19 @@ export function iconSprite(kind: IconKind, variant: number, style: IconStyle, px
   const i = LEVELS.indexOf(level);
   for (let d = 1; d < LEVELS.length; d++)
     for (const j of [i + d, i - d]) {
-      const s = j >= 0 && j < LEVELS.length ? cache.get(`${base}|${LEVELS[j]}`) : undefined;
-      if (s) return s;
+      const k2 = `${base}|${LEVELS[j]}`;
+      const s = j >= 0 && j < LEVELS.length ? cache.get(k2) : undefined;
+      if (s) {
+        usedIn.set(k2, frameNo);
+        return s;
+      }
     }
-  return null;
+  // None yet: a small one at once (quick to make), scaled up until the right one is ready.
+  const small = Math.min(level, STAND_IN);
+  const sk = `${base}|${small}`;
+  const s = makeSprite(kind, variant, style, small, look);
+  store(sk, s);
+  return s;
 }
 
 /** Icon outlines at a small size, for asking whether a point is on a drawing (roads under mountains). */

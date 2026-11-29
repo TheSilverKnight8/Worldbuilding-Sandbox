@@ -53,6 +53,7 @@ const HELP: Record<RiverTool, string> = {
   draw: 'Drag from where the river starts to where it reaches the sea. It follows the polygon borders nearest your stroke, widening toward its mouth. Ending on another river joins it.',
   route: 'Click where a river starts: the app runs it downhill over the heightmap to the sea, a lake, the map’s edge, or another river.',
   select: 'Click a river to select it.',
+  erase: 'Brush over rivers to erase them: every river the brush touches goes, whole. The brush size is set above the map; undo brings back what it took.',
 };
 
 /** Beside the map in Rivers mode: the new river's width, and the selected river's settings. */

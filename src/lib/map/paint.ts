@@ -48,6 +48,8 @@ interface CellStep {
   cells: Int32Array;
   before: Cells;
   after: Cells;
+  /** A change that goes with it, undone and redone together (icons taken away where land became water). */
+  also?: CustomStep;
 }
 
 /** Any other change that can be undone (e.g. placing an icon). */
@@ -81,7 +83,21 @@ export class MapPainter {
     private target: () => PaintTarget | null,
     private onChange: (what: 'land' | 'biome' | 'elevation' | 'regions') => void,
     private onEdited: () => void,
+    /**
+     * Called when a stroke or fill has turned land cells into water (Caleb: icons disappear
+     * when water is drawn over them): it takes away what stood there and says how to undo that.
+     */
+    private onDrowned?: (cells: number[]) => CustomStep | null,
   ) {}
+
+  /** The cells the stroke under way has turned from land into water (what stands on them is drawn no more). */
+  drowned(): ReadonlySet<number> {
+    const t = this.target();
+    const out = new Set<number>();
+    if (!t || !this.stroke) return out;
+    for (const [c, before] of this.stroke) if (before[0] === 1 && !t.land[c]) out.add(c);
+    return out;
+  }
 
   get canUndo() {
     return this.undos.length > 0;
@@ -310,6 +326,9 @@ export class MapPainter {
       step.after.faction[i] = t.regions.faction[c];
       i++;
     }
+    const drowned: number[] = [];
+    for (let k = 0; k < n; k++) if (step.before.land[k] === 1 && step.after.land[k] === 0) drowned.push(step.cells[k]);
+    if (drowned.length && this.onDrowned) step.also = this.onDrowned(drowned) ?? undefined;
     this.lastPush = null;
     this.undos.push({ cells: step });
     if (this.undos.length > MAX_STEPS) this.undos.shift();
@@ -355,6 +374,10 @@ export class MapPainter {
       t.regions.faction[c] = data.faction[i];
     }
     this.onChange(landChanged ? 'land' : elevationChanged ? 'elevation' : regionsChanged ? 'regions' : 'biome');
+    if (s.cells.also) {
+      if (forward) s.cells.also.redo();
+      else s.cells.also.undo();
+    }
     this.onEdited();
     this.notify();
   }

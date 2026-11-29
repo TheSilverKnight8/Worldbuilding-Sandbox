@@ -773,6 +773,31 @@ Caleb asked for the diplomacy web and the timeline to be in the atlas style too.
 | The line | Ages as bands with a thin inner rule and names in small capitals; the line a double rule; dates in Garamond; events as ink dots and bars, founding dates as brown diamonds and in italic; the selected one in red-brown. Fit leaves room at the right for the last names. |
 | The list | A ledger: dates in brown, names in Garamond; each age a section under a double rule, its name in small capitals, its dates and count on the right; the selected row washed red-brown with a mark at its left. |
 
+## Map editing feedback (after the maritime routes)
+
+Caleb's feedback: zooming far in redrew too soon and made things pop in and out; an erase brush; icons should disappear under water drawn over them; icons as brushes, closer to Nortantis; no polygon highlight where a tool does not work on whole polygons (an edge highlight for rivers and cliffs); a brush should highlight every polygon in its circle. His answers:
+
+| Question | Caleb |
+| --- | --- |
+| Which icons are brushed | Terrain and plants (settlements and waterfalls stay one click at a time, as Nortantis places cities). |
+| A polygon that already has an icon | Left alone: the brush fills only empty polygons (Nortantis replaces). |
+| Plants | A density setting, as Nortantis's tree brush. |
+| What the erase brush erases | Whichever mode is picked, one kind of thing at a time. |
+| Where it lives | In each mode. In Icons, any kind of icon. |
+| Rivers, cliffs and roads | Each one the brush touches goes, whole. |
+| The highlight | Whole polygons in Land & water, Biomes, Elevation, Regions, Icons and Roads on polygons; the edge in Rivers and Cliffs; nothing in Text, Decorations, Nodes, freehand roads and Select. |
+
+How Nortantis's icon tool works was read from its source, for behavior only, nothing copied ([IconsTool.java](https://github.com/jeheydorn/nortantis/blob/master/src/nortantis/swing/IconsTool.java)): Draw, Erase, Replace and Edit modes; mountains, hills, dunes and trees brushed over land polygons (one icon a polygon, a random drawing, replacing what is there; trees with a density); cities and decorations one at a time; Erase a brush with a checkbox for each kind of icon.
+
+| Item | Choice |
+| --- | --- |
+| Zooming | The cause was found, not guessed: zoomed far in, the sprites drawn for one drawing pushed out of the sprite cache the ones the next drawing needed, and the map, drawn again as sprites were made, kept changing (over 5 seconds sitting still it changed between most frames). Now sprites used in the current or last drawing are never dropped (the budget gives way until they are not in use); an icon with no sprite of any size yet gets a small one at once (scaled up until the right one is made) rather than being left out; sprites made in the background do not draw the map again while the view is still moving; and the map is drawn again 260 ms after zooming stops (110 ms after panning), so not between a wheel's notches. Sitting still after zooming to 2,290% and 6,000%, the map no longer changes. |
+| Icon brush | **Place** with a terrain or plant icon is a brush (the Size slider shows): each land polygon under it with no icon placed by hand or by the generator gets icons; a biome's own plants do not count, so mountains go on forests and trees on grassland. Terrain: one icon in the polygon's middle, sized by its polygon around the width set, a random drawing. Plants: as many as **Density** (1 to 8, 3 to start), scattered over the polygon as a biome's are, each a little bigger or smaller. A polygon gets its icons once a stroke. At its smallest the icon brush is just the polygon under it, so a single mountain or plant group can be placed. One stroke is one undo step. |
+| Erase | **Erase** in Icons, Rivers, Cliffs, Roads, Text and Decorations: a brush (the Size slider shows) taking away what its mode draws. Icons: any icon whose ground point is under it, placed ones and the app's own (a biome's plants, waterfalls the app drew), which go into the hidden list as when taken over. Rivers, cliffs, roads (or maritime routes with Maritime picked): each one the brush touches, whole. Text and decorations: each one the brush touches. One stroke is one undo step. |
+| Water over icons | When a stroke or fill turns land into water, the icons placed by hand (or by the generator) standing on those polygons are taken away, as one step with the stroke: undo brings back the land and the icons, redo takes them again. While the stroke is under way they are not drawn. A biome's plants were already land-only. |
+| The highlight | Every polygon whose middle is in a brush's circle (and the one under its center), as painting picks them, the outer edge strong and the edges between them faint: painting, and the icon brush. One polygon: Fill, a settlement or waterfall, roads on polygons. The polygon edge nearest the cursor, along its wiggle: Rivers (Draw, Route downhill) and Cliffs (Draw). Nothing: Text, Decorations, Nodes, freehand roads, every Select, every Erase (the brush's circle shows), and moving the map. |
+| Toolbar | The hints in the toolbar shorten when it is crowded, so Undo and Redo stay in view. |
+
 ## Maritime routes and the Routes switch (after the map export)
 
 Caleb asked whether roads can be switched off (they could not: only the region and elevation overlays could) and for maritime routes, simple dashed lines too, through rivers and lakes as well where that is realistic. His answers:
