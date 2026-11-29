@@ -12,7 +12,7 @@ import { cliffAt, cliffDrawings, cliffWaterfalls, riversAtFalls, snapCliff, type
 import { riverAt, riverShapes, routeRiver, snapLine, type RiverShape } from '../lib/map/rivers';
 import { mapIcons, placedToPlacement } from '../lib/map/scene';
 import type { Brush, MapPainter } from '../lib/map/paint';
-import { MapRenderer, type MapStyle, type View } from '../lib/map/render';
+import { MapRenderer, type MapStyle, type Scene, type View } from '../lib/map/render';
 import { computeHeights } from '../lib/map/terrain';
 import { loadMapFonts, measureContext, textAt, textOutline } from '../lib/map/text';
 import type { NodeTarget } from '../lib/map/nodes';
@@ -51,6 +51,8 @@ export interface MapCanvasHandle {
   fit: () => void;
   /** Centers the map on (x, y), zoomed in to show the land around it. */
   focus: (x: number, y: number) => void;
+  /** The map as it is drawn now, and its look (for exporting it as an image). */
+  scene: () => { scene: Scene; style: MapStyle } | null;
 }
 
 interface Props {
@@ -283,10 +285,10 @@ export function MapCanvas(props: Props) {
     return all;
   }, [seed, derive, deriveRoads, graph]);
 
-  const draw = useCallback(() => {
-    const r = renderer.current;
+  /** Everything drawn on the map now: what the canvas draws, and what an exported image shows. */
+  const currentScene = useCallback((): Scene | null => {
     const map = getMap();
-    if (!r || !map) return;
+    if (!map) return null;
     const l = live.current;
     if (coastStale.current) {
       coast.current = buildCoast(map.graph, map.land, noisy);
@@ -296,15 +298,18 @@ export function MapCanvas(props: Props) {
       heights.current = computeHeights(map.graph, map.land, map.elevation, l.placed, l.cliffs);
       heightsStale.current = false;
     }
-    const v = viewRef.current;
-    r.draw(
-      v,
-      { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads(), regions: deriveRegions(), decorations: { list: l.decos, kmPerUnit: l.kmPerUnit } },
-      l.style,
-      painting.current,
-    );
-    setDrawn(v);
+    return { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads(), regions: deriveRegions(), decorations: { list: l.decos, kmPerUnit: l.kmPerUnit } };
   }, [noisy, buildIcons, derive, deriveRoads, deriveRegions]);
+
+  const draw = useCallback(() => {
+    const r = renderer.current;
+    if (!r) return;
+    const scene = currentScene();
+    if (!scene) return;
+    const v = viewRef.current;
+    r.draw(v, scene, live.current.style, painting.current);
+    setDrawn(v);
+  }, [currentScene]);
 
   /** Draws on the next animation frame (painting). */
   const drawSoon = useCallback(() => {
@@ -409,7 +414,11 @@ export function MapCanvas(props: Props) {
     },
     [graph, drawSoon],
   );
-  useImperativeHandle(handle, () => ({ fit, focus }), [fit, focus]);
+  const sceneNow = useCallback(() => {
+    const scene = currentScene();
+    return scene ? { scene, style: live.current.style } : null;
+  }, [currentScene]);
+  useImperativeHandle(handle, () => ({ fit, focus, scene: sceneNow }), [fit, focus, sceneNow]);
   useEffect(fit, [fit]);
   useEffect(() => onZoom(view.scale), [view.scale, onZoom]);
 

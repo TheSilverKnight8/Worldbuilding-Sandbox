@@ -31,6 +31,7 @@ import { TextPanel } from './TextPanel';
 import { BiomePanel } from './BiomePanel';
 import { IconsPanel, type IconSettings } from './IconsPanel';
 import { CliffsPanel } from './CliffsPanel';
+import { ExportMenu } from './ExportMenu';
 import { MapCanvas, type CliffTool, type DecoTool, type Hover, type IconTool, type MapCanvasHandle, type RiverTool, type RoadTool, type TextTool, type Tool } from './MapCanvas';
 import { RiversPanel } from './RiversPanel';
 
@@ -918,6 +919,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 { value: 'painterly', label: 'Painterly', title: 'Colorful painted map' },
               ]}
             />
+            <ExportMenu worldName={world.name} getScene={() => canvas.current?.scene() ?? null} />
             <ToolButton label="Fit the map in the window" onClick={() => canvas.current?.fit()}>
               <Maximize className="size-4" />
             </ToolButton>
