@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router';
 import { cx } from '../components/ui';
 import { ICON_SETS, biomeFields } from '../lib/map/biomes';
-import { paperTexture } from '../lib/map/paper';
+import { paperUrl } from '../lib/map/paper';
 import { updateBiome, updateEntry } from '../lib/store';
 import { FIELDS, KIND_LABEL, backlinks, entryTitle, formatNumber, nationSettlements, readRefs, type EntryKind } from '../lib/world/entries';
 import type { IconSet, WorldDoc, WorldRecord } from '../lib/world/types';
@@ -38,16 +38,13 @@ const KIND_COLOR: Record<EntryKind, string> = {
   timeline: '#8a6d3b',
 };
 
-let paperUrl: string | null = null;
-const paper = () => (paperUrl ??= paperTexture().toDataURL('image/png'));
-
 export type Look = 'atlas' | 'painterly';
 
 export function EntryPage({ entry, doc, look }: { entry: WorldRecord; doc: WorldDoc; look: Look }) {
   const kind = entry.kind as EntryKind;
   const cover = useImageUrl(entry.images?.[0]);
   const color = kind === 'biome' ? biomeFields(entry).color : KIND_COLOR[kind];
-  const style: CSSProperties = look === 'atlas' ? { backgroundImage: `url(${paper()})` } : ({ ['--wash' as string]: color } as CSSProperties);
+  const style: CSSProperties = look === 'atlas' ? { backgroundImage: `url(${paperUrl()})` } : ({ ['--wash' as string]: color } as CSSProperties);
   const links = useMemo(() => backlinks(doc, entry.id), [doc, entry.id]);
 
   return (

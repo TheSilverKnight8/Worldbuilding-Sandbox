@@ -6,6 +6,7 @@ import { Button, IconButton, Select } from '../components/ui';
 import { STRAND_STYLE } from '../lib/diplomacy';
 import { slotLooks } from '../lib/map/biomes';
 import { NoisyEdges } from '../lib/map/noisy';
+import { paperUrl } from '../lib/map/paper';
 import { regionMiddles } from '../lib/map/regions';
 import { MapRenderer, type View } from '../lib/map/render';
 import { wholeScene } from '../lib/map/scene';
@@ -19,12 +20,26 @@ import type { WorldDoc } from '../lib/world/types';
 // map (always the atlas); ones not painted sit in a strip at the side. Strands are lines between
 // them, colored by type (Caleb took the proposal). Drag from one to another to make a strand;
 // click one, or a line, to see it. The web changes only when Caleb changes it.
+//
+// The web is drawn in the atlas style, always (Caleb): on the atlas's parchment, in its inks, with
+// a double frame round the map and names in the map's own type (nations in small capitals,
+// cultures in italic). The panel at the right stays in the app's style.
 
 type Side = 'nation' | 'culture' | 'faction';
 const SIDES: Side[] = ['nation', 'culture', 'faction'];
 /** The strip at the right for entries not painted on the map, in pixels. */
 const STRIP = 200;
 const SETTLE_MS = 120;
+/** The atlas's inks: lines and outlines, a selection, and the halo behind names. */
+const INK = '#3b2f22';
+const MARK = '#7c2f1d';
+const HALO = '#f3ead4';
+/** Names on the web, in the map's type: nations as a region, cultures in italic, factions plain. */
+const LABEL: Record<Side, { fontFamily: string; fontSize: number; fontStyle?: string; letterSpacing?: string }> = {
+  nation: { fontFamily: "'IM Fell English SC', serif", fontSize: 15, letterSpacing: '0.04em' },
+  culture: { fontFamily: "'IM Fell English', serif", fontSize: 14, fontStyle: 'italic' },
+  faction: { fontFamily: "'IM Fell English', serif", fontSize: 14 },
+};
 
 interface Marker {
   id: string;
@@ -35,17 +50,47 @@ interface Marker {
   x: number;
   y: number;
   side: boolean;
+  /** Where its name goes. */
+  label: { x: number; y: number; anchor: 'start' | 'middle' | 'end' };
 }
 
-/** A marker's shape: a circle for a nation, a diamond for a culture, a square for a faction. */
+/**
+ * Places each name on the map: under its marker, or else above it, to its right or to its left,
+ * whichever first stays clear of the names already placed and of the other markers (nations
+ * first, so theirs keep the place under). Names in the strip go to the right of their markers.
+ */
+function placeLabels(list: Marker[]) {
+  const boxes: [number, number, number, number][] = [];
+  const clear = (b: [number, number, number, number], self: Marker) =>
+    !boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) &&
+    !list.some((o) => o !== self && !o.side && b[0] < o.x + 13 && b[2] > o.x - 13 && b[1] < o.y + 13 && b[3] > o.y - 13);
+  for (const m of list) {
+    if (m.side) continue;
+    const st = LABEL[m.kind];
+    const w = m.name.length * st.fontSize * (m.kind === 'nation' ? 0.66 : 0.5);
+    const h = st.fontSize;
+    const spots: { label: Marker['label']; box: [number, number, number, number] }[] = [
+      { label: { x: m.x, y: m.y + 28, anchor: 'middle' }, box: [m.x - w / 2, m.y + 28 - h, m.x + w / 2, m.y + 31] },
+      { label: { x: m.x, y: m.y - 19, anchor: 'middle' }, box: [m.x - w / 2, m.y - 19 - h, m.x + w / 2, m.y - 16] },
+      { label: { x: m.x + 18, y: m.y + 5, anchor: 'start' }, box: [m.x + 17, m.y + 5 - h, m.x + 17 + w, m.y + 8] },
+      { label: { x: m.x - 18, y: m.y + 5, anchor: 'end' }, box: [m.x - 17 - w, m.y + 5 - h, m.x - 17, m.y + 8] },
+    ];
+    const pick = spots.find((sp) => clear(sp.box, m)) ?? spots[0];
+    m.label = pick.label;
+    boxes.push(pick.box);
+  }
+}
+
+/** A marker's shape, in ink: a ringed circle for a nation (as a capital on a map), a diamond for a culture, a square for a faction. */
 function MarkerShape({ m, selected }: { m: Marker; selected: boolean }) {
-  const stroke = '#2a241c';
-  const ring = selected ? <circle cx={m.x} cy={m.y} r={15} fill="none" stroke="#002657" strokeWidth={3} /> : null;
+  const stroke = INK;
+  const ring = selected ? <circle cx={m.x} cy={m.y} r={16.5} fill="none" stroke={MARK} strokeWidth={2.5} /> : null;
   if (m.kind === 'nation')
     return (
       <>
         {ring}
-        <circle cx={m.x} cy={m.y} r={9} fill={m.color} stroke={stroke} strokeWidth={1.6} />
+        <circle cx={m.x} cy={m.y} r={12} fill="none" stroke={stroke} strokeWidth={1} />
+        <circle cx={m.x} cy={m.y} r={8.5} fill={m.color} stroke={stroke} strokeWidth={1.6} />
       </>
     );
   if (m.kind === 'culture')
@@ -67,7 +112,7 @@ function MarkerShape({ m, selected }: { m: Marker; selected: boolean }) {
 function KindSwatch({ kind }: { kind: Side }) {
   return (
     <svg width="16" height="16" viewBox="0 0 26 26" aria-hidden className="shrink-0">
-      <MarkerShape m={{ id: '', kind, name: '', color: '#d8cfbf', x: 13, y: 13, side: false }} selected={false} />
+      <MarkerShape m={{ id: '', kind, name: '', color: '#d8cfbf', x: 13, y: 13, side: false, label: { x: 0, y: 0, anchor: 'middle' } }} selected={false} />
     </svg>
   );
 }
@@ -160,8 +205,12 @@ export function DiplomacyView({ world }: { world: WorldDoc }) {
     for (const r of list) {
       const at = middles[r.kind].get(r.id);
       const base = { id: r.id, kind: r.kind, name: r.name || 'Untitled', color: colorOf(r.fields) };
-      if (at && view) out.push({ ...base, x: view.x + at[0] * view.scale, y: view.y + at[1] * view.scale, side: false });
-      else out.push({ ...base, x: size.w - STRIP + 26, y: 64 + row++ * 38, side: true });
+      if (at && view) out.push({ ...base, x: view.x + at[0] * view.scale, y: view.y + at[1] * view.scale, side: false, label: { x: 0, y: 0, anchor: 'middle' } });
+      else {
+        const x = size.w - STRIP + 26;
+        const y = 64 + row++ * 38;
+        out.push({ ...base, x, y, side: true, label: { x: x + 19, y: y + 5, anchor: 'start' } });
+      }
     }
     // Markers on the map that land on each other are nudged apart.
     const onMap = out.filter((m) => !m.side);
@@ -182,6 +231,7 @@ export function DiplomacyView({ world }: { world: WorldDoc }) {
           b.x += ux * push;
           b.y += uy * push;
         }
+    placeLabels(out);
     return out;
   }, [world.records, middles, view, size.w, shownKinds]);
   const byId = useMemo(() => new Map(markers.map((m) => [m.id, m])), [markers]);
@@ -351,8 +401,8 @@ export function DiplomacyView({ world }: { world: WorldDoc }) {
     <div className="flex h-full bg-bg">
       <div
         ref={box}
-        className="relative min-w-0 flex-1 touch-none select-none overflow-hidden bg-[#efe6d2]"
-        style={{ cursor: drag.current?.kind === 'pan' ? 'grabbing' : 'default' }}
+        className="atlas-sheet relative min-w-0 flex-1 touch-none select-none overflow-hidden"
+        style={{ cursor: drag.current?.kind === 'pan' ? 'grabbing' : 'default', backgroundImage: `url(${paperUrl()})` }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -361,50 +411,62 @@ export function DiplomacyView({ world }: { world: WorldDoc }) {
       >
         <canvas ref={canvas} className="absolute inset-0 h-full w-full origin-top-left" style={{ transform }} />
         {/* Faded, so the web stands out. */}
-        <div className="pointer-events-none absolute inset-0 bg-[#f7f0e1]/60" />
+        <div className="pointer-events-none absolute inset-0 bg-[#f3ead3]/55" />
         {map && (
           <button
             type="button"
             title="Fit the map in the window"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={fit}
-            className="absolute left-3 top-3 z-10 flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface/95 px-2.5 text-xs font-medium text-muted shadow-card hover:text-ink"
+            className="absolute left-3 top-3 z-10 flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface/95 px-2.5 font-sans text-xs font-medium text-muted shadow-card hover:text-ink"
           >
             <Maximize className="size-4" />
             Fit
           </button>
         )}
-        {!map && <p className="absolute left-6 top-6 max-w-sm text-sm text-muted">This world has no map yet: everything sits at the side. Set up the map and paint regions to place them on it.</p>}
-        <div className="pointer-events-none absolute inset-y-0 right-0 border-l border-line bg-surface/90" style={{ width: STRIP }}>
-          <p className="label-caps px-4 pt-4 text-muted">Not on the map</p>
-          {!sideCount && <p className="px-4 pt-2 text-xs text-muted">Everything shown is painted on the map.</p>}
+        {!map && <p className="absolute left-6 top-6 max-w-sm text-lg italic text-[#6e5b41]">This world has no map yet: everything sits at the side. Set up the map and paint regions to place them on it.</p>}
+        <div className="atlas-sheet pointer-events-none absolute inset-y-0 right-0" style={{ width: STRIP, borderLeft: `3px double ${INK}99`, backgroundImage: `url(${paperUrl()})` }}>
+          {/* Faded like the map beside it. */}
+          <div className="absolute inset-0 bg-[#f3ead3]/55" />
+          <p className="relative px-4 pt-4 font-fell text-[15px] tracking-[0.08em] text-[#6e5b41]">Not on the map</p>
+          {!sideCount && <p className="relative px-4 pt-1 text-[15px] italic text-[#6e5b41]">Everything shown is painted on the map.</p>}
         </div>
         <svg className="absolute inset-0 h-full w-full" aria-label="Diplomacy web">
+          {/* A double frame round the map, as round a printed map. */}
+          {map && view && (
+            <g pointerEvents="none">
+              <rect x={view.x - 7} y={view.y - 7} width={map.width * view.scale + 14} height={map.height * view.scale + 14} fill="none" stroke={INK} strokeWidth={1.6} />
+              <rect x={view.x - 3} y={view.y - 3} width={map.width * view.scale + 6} height={map.height * view.scale + 6} fill="none" stroke={INK} strokeWidth={0.7} />
+            </g>
+          )}
           {lines.map((l) => {
             const s = STRAND_STYLE[l.type];
             const on = selected?.kind === 'strand' && selected.id === l.id;
             return (
               <g key={l.id} data-testid="strand-line" data-type={l.type}>
-                {on && <line x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke="#002657" strokeOpacity={0.35} strokeWidth={s.width + 7} strokeLinecap="round" />}
+                {on && <line x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={MARK} strokeOpacity={0.35} strokeWidth={s.width + 8} strokeLinecap="round" />}
+                {/* A pale edge, so the line reads over the map. */}
+                <line x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={HALO} strokeOpacity={0.8} strokeWidth={s.width + 3} strokeLinecap="round" />
                 <line x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={s.color} strokeWidth={s.width} strokeDasharray={s.dash?.join(' ')} strokeLinecap={s.round ? 'round' : 'butt'} />
               </g>
             );
           })}
-          {from && rubber && <line x1={from.x} y1={from.y} x2={rubber.x} y2={rubber.y} stroke="#002657" strokeWidth={2} strokeDasharray="6 4" data-testid="strand-draft" />}
+          {from && rubber && <line x1={from.x} y1={from.y} x2={rubber.x} y2={rubber.y} stroke={INK} strokeWidth={2} strokeDasharray="6 4" data-testid="strand-draft" />}
           {pending && byId.get(pending.a) && byId.get(pending.b) && (
-            <line x1={byId.get(pending.a)!.x} y1={byId.get(pending.a)!.y} x2={byId.get(pending.b)!.x} y2={byId.get(pending.b)!.y} stroke="#002657" strokeWidth={2} strokeDasharray="6 4" />
+            <line x1={byId.get(pending.a)!.x} y1={byId.get(pending.a)!.y} x2={byId.get(pending.b)!.x} y2={byId.get(pending.b)!.y} stroke={INK} strokeWidth={2} strokeDasharray="6 4" />
           )}
           {markers.map((m) => (
             <g key={m.id} data-testid="web-marker" data-id={m.id} data-side={m.side ? 'yes' : 'no'} style={{ cursor: 'pointer' }}>
               <MarkerShape m={m} selected={selected?.kind === 'marker' && selected.id === m.id} />
               <text
-                x={m.side ? m.x + 18 : m.x}
-                y={m.side ? m.y + 4 : m.y + 24}
-                textAnchor={m.side ? 'start' : 'middle'}
-                className="text-[12px] font-medium"
-                fill="#2a241c"
-                stroke="#fbf6ea"
-                strokeWidth={3}
+                x={m.label.x}
+                y={m.label.y}
+                textAnchor={m.label.anchor}
+                style={LABEL[m.kind]}
+                fill="#2c2217"
+                stroke={HALO}
+                strokeWidth={3.5}
+                strokeLinejoin="round"
                 paintOrder="stroke"
               >
                 {m.name}

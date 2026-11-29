@@ -5,6 +5,7 @@ import { confirmDialog } from '../components/dialogs';
 import { Button, IconButton, Input, Segmented, cx } from '../components/ui';
 import { eventDates } from '../entries/EventsSection';
 import { FieldEditor } from '../entries/fields';
+import { paperUrl } from '../lib/map/paper';
 import { addEntry, deleteEntry, updateEntry } from '../lib/store';
 import { FIELDS, KIND_LABEL, MONTHS, formatDate, readDate } from '../lib/world/entries';
 import { foundings, inAge, timelineAges, timelineEvents, yearLabel, type Age } from '../lib/world/timeline';
@@ -14,8 +15,19 @@ import type { WorldDoc, WorldRecord } from '../lib/world/types';
 // ages; shown as a horizontal line or a list, switchable; events may span time; founding dates
 // shown too, with a switch). An age collapsed hides the events dated inside it (unless another
 // age they fall in is open), in both the line and the list.
+//
+// The line and the list are drawn in the atlas style, always (Caleb): on the atlas's parchment,
+// in its inks and type (ages in small capitals, events in Garamond). The toolbar and the panel
+// at the right stay in the app's style.
 
 type Mode = 'line' | 'list';
+
+/** The atlas's inks: text and lines, a softer brown for dates and founding dates, a selection, and the paper (behind dots). */
+const INK = '#3b2f22';
+const DARK = '#2c2217';
+const SEPIA = '#6e5b41';
+const MARK = '#7c2f1d';
+const PAPER = '#f3ead4';
 
 interface Item {
   id: string;
@@ -127,7 +139,8 @@ export function TimelineView({ world }: { world: WorldDoc }) {
     (a: number, b: number) => {
       if (!size.w) return;
       const span = Math.max(b - a, 1 / 365);
-      const px = (size.w - 80) / span;
+      // Room at the right for the names of the last events.
+      const px = Math.max(40, size.w - 260) / span;
       setView({ t0: a - 40 / px, px });
     },
     [size.w],
@@ -236,7 +249,8 @@ export function TimelineView({ world }: { world: WorldDoc }) {
         {mode === 'line' ? (
           <div
             ref={box}
-            className="relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-surface/40"
+            className="atlas-sheet relative min-h-0 flex-1 touch-none select-none overflow-hidden"
+            style={{ backgroundImage: `url(${paperUrl()})` }}
             onPointerDown={(e) => {
               if (!view || (e.target as Element).closest('[data-item]')) return;
               (e.currentTarget as Element).setPointerCapture(e.pointerId);
@@ -267,7 +281,8 @@ export function TimelineView({ world }: { world: WorldDoc }) {
                   const on = selected === a.record.id;
                   return (
                     <g key={a.record.id} data-item="age" data-id={a.record.id} style={{ cursor: 'pointer' }} onClick={() => setSelected(a.record.id)}>
-                      <rect x={x0} y={y} width={Math.max(2, x1 - x0)} height={26} rx={5} fill={a.color} fillOpacity={0.22} stroke={on ? '#002657' : a.color} strokeWidth={on ? 2.5 : 1.5} />
+                      <rect x={x0} y={y} width={Math.max(2, x1 - x0)} height={26} fill={a.color} fillOpacity={0.2} stroke={on ? MARK : a.color} strokeWidth={on ? 2.4 : 1.3} />
+                      {x1 - x0 > 8 && <rect x={x0 + 2.5} y={y + 2.5} width={x1 - x0 - 5} height={21} fill="none" stroke={a.color} strokeOpacity={0.7} strokeWidth={0.6} />}
                       <line x1={x0} y1={y + 26} x2={x0} y2={axisY} stroke={a.color} strokeOpacity={0.5} strokeDasharray="3 3" />
                       <line x1={x1} y1={y + 26} x2={x1} y2={axisY} stroke={a.color} strokeOpacity={0.5} strokeDasharray="3 3" />
                       <svg x={Math.max(x0, 0)} y={y} width={Math.max(0, Math.min(x1, size.w) - Math.max(x0, 0))} height={26}>
@@ -279,9 +294,9 @@ export function TimelineView({ world }: { world: WorldDoc }) {
                           }}
                         >
                           <rect x={0} y={0} width={22} height={26} fill="transparent" />
-                          <path d={open ? 'M7 10 l5 6 l5 -6' : 'M9 8 l6 5 l-6 5'} fill="none" stroke="#2a241c" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+                          <path d={open ? 'M7 10 l5 6 l5 -6' : 'M9 8 l6 5 l-6 5'} fill="none" stroke={INK} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
                         </g>
-                        <text x={24} y={17} className="text-[12.5px] font-medium" fill="#2a241c">
+                        <text x={24} y={18} className="font-fell text-[14.5px]" fill={DARK} letterSpacing="0.03em">
                           {a.record.name || 'Untitled'}
                           {!open && count ? ` (${count} hidden)` : ''}
                         </text>
@@ -289,12 +304,13 @@ export function TimelineView({ world }: { world: WorldDoc }) {
                     </g>
                   );
                 })}
-                {/* The line and its ticks. */}
-                <line x1={0} y1={axisY} x2={size.w} y2={axisY} stroke="#2a241c" strokeWidth={1.5} />
+                {/* The line (a double rule, as under an atlas page's title) and its ticks. */}
+                <line x1={0} y1={axisY} x2={size.w} y2={axisY} stroke={INK} strokeWidth={1.6} />
+                <line x1={0} y1={axisY + 3.5} x2={size.w} y2={axisY + 3.5} stroke={INK} strokeWidth={0.75} />
                 {ticks(view.t0, tEnd, view.px).map((k) => (
                   <g key={k.t}>
-                    <line x1={xOf(k.t)} y1={axisY - (k.major ? 7 : 4)} x2={xOf(k.t)} y2={axisY + (k.major ? 7 : 4)} stroke="#2a241c" strokeWidth={1} />
-                    <text x={xOf(k.t)} y={axisY + 20} textAnchor="middle" className={cx('text-[11px]', k.major ? 'font-medium' : '')} fill="#5a5348">
+                    <line x1={xOf(k.t)} y1={axisY - (k.major ? 8 : 4.5)} x2={xOf(k.t)} y2={axisY} stroke={INK} strokeWidth={1} />
+                    <text x={xOf(k.t)} y={axisY + 22} textAnchor="middle" className={cx('font-garamond text-[13.5px]', k.major ? 'font-semibold' : '')} fill={SEPIA}>
                       {k.label}
                     </text>
                   </g>
@@ -306,18 +322,18 @@ export function TimelineView({ world }: { world: WorldDoc }) {
                   if (Math.max(x1, x0 + it.name.length * 7) < -10 || x0 > size.w + 10) return null;
                   const y = axisY + 40 + evLane[i] * 26;
                   const on = selected === it.id;
-                  const color = it.kind === 'founding' ? '#8a7a5a' : '#002657';
+                  const color = it.kind === 'founding' ? '#8a6d45' : INK;
                   return (
                     <g key={`${it.kind}${it.id}`} data-item={it.kind} data-id={it.id} style={{ cursor: 'pointer' }} onClick={() => setSelected(it.id)}>
                       <line x1={x0} y1={axisY} x2={x0} y2={y} stroke={color} strokeOpacity={0.3} />
                       {it.span ? (
-                        <rect x={x0} y={y - 5} width={Math.max(4, x1 - x0)} height={10} rx={3} fill={color} fillOpacity={on ? 0.9 : 0.6} stroke={on ? '#fc3f3f' : 'none'} strokeWidth={2} />
+                        <rect x={x0} y={y - 4.5} width={Math.max(4, x1 - x0)} height={9} fill={color} fillOpacity={on ? 0.85 : 0.55} stroke={on ? MARK : color} strokeWidth={on ? 2 : 0.8} />
                       ) : it.kind === 'founding' ? (
-                        <path d={`M${x0} ${y - 5} l5 5 l-5 5 l-5 -5 z`} fill={color} stroke={on ? '#fc3f3f' : 'none'} strokeWidth={2} />
+                        <path d={`M${x0} ${y - 5.5} l5.5 5.5 l-5.5 5.5 l-5.5 -5.5 z`} fill={color} stroke={on ? MARK : PAPER} strokeWidth={on ? 2 : 1.2} />
                       ) : (
-                        <circle cx={x0} cy={y} r={5} fill={color} stroke={on ? '#fc3f3f' : 'none'} strokeWidth={2} />
+                        <circle cx={x0} cy={y} r={on ? 5.5 : 4.5} fill={color} stroke={on ? MARK : PAPER} strokeWidth={on ? 2 : 1.2} />
                       )}
-                      <text x={(it.span ? Math.max(x1, x0) : x0) + 9} y={y + 4} className={cx('text-[12px]', it.kind === 'founding' ? 'italic' : 'font-medium')} fill={it.kind === 'founding' ? '#6a5f4a' : '#1d2a3a'}>
+                      <text x={(it.span ? Math.max(x1, x0) : x0) + 9} y={y + 4.5} className={cx('font-garamond text-[14.5px]', it.kind === 'founding' ? 'italic' : 'font-medium')} fill={on ? MARK : it.kind === 'founding' ? SEPIA : DARK}>
                         {it.name}
                       </text>
                     </g>
@@ -325,7 +341,7 @@ export function TimelineView({ world }: { world: WorldDoc }) {
                 })}
               </svg>
             )}
-            {!items.length && !ages.length && <p className="absolute left-6 top-6 text-sm text-muted">Nothing on the timeline yet. Add an event or an age, then give it a date.</p>}
+            {!items.length && !ages.length && <p className="absolute left-6 top-6 text-lg italic text-[#6e5b41]">Nothing on the timeline yet. Add an event or an age, then give it a date.</p>}
           </div>
         ) : (
           <TimelineList world={world} ages={ages} items={items} collapsed={collapsed} toggle={toggle} selected={selected} onSelect={setSelected} />
@@ -455,37 +471,38 @@ function TimelineList({
     const when = it.kind === 'founding' ? (readDate(r.fields.founded) ? formatDate(readDate(r.fields.founded)!) : '') : eventDates(r);
     return (
       <li key={`${it.kind}${it.id}`}>
-        <button
-          type="button"
-          onClick={() => onSelect(it.id)}
-          data-item={it.kind}
-          className={cx('flex w-full items-baseline gap-3 rounded-lg px-3 py-1.5 text-left text-sm', selected === it.id ? 'bg-navy text-on-accent' : 'hover:bg-raised')}
-        >
-          <span className={cx('w-44 shrink-0 font-mono text-xs', selected === it.id ? 'text-on-accent/80' : 'text-muted')}>{when}</span>
-          <span className={cx('truncate', it.kind === 'founding' ? 'italic' : 'font-medium')}>{it.name}</span>
+        <button type="button" onClick={() => onSelect(it.id)} data-item={it.kind} data-selected={selected === it.id ? 'yes' : undefined} className="atlas-row">
+          <span className="atlas-date">{when}</span>
+          <span className={cx('truncate', it.kind === 'founding' ? 'italic text-[#6e5b41]' : 'font-medium text-[#2c2217]')}>{it.name}</span>
         </button>
       </li>
     );
   };
-  if (!rows.length) return <p className="p-6 text-sm text-muted">Nothing on the timeline yet. Add an event or an age, then give it a date.</p>;
+  const paper = { backgroundImage: `url(${paperUrl()})` };
+  if (!rows.length)
+    return (
+      <p className="atlas-sheet min-h-0 flex-1 p-6 text-lg italic" style={paper}>
+        Nothing on the timeline yet. Add an event or an age, then give it a date.
+      </p>
+    );
   return (
-    <ul className="scrollbar-thin min-h-0 flex-1 space-y-1 overflow-y-auto p-4" aria-label="Timeline list" data-testid="timeline-list">
+    <ul className="atlas-sheet scrollbar-thin min-h-0 flex-1 overflow-y-auto px-8 py-6" style={paper} aria-label="Timeline list" data-testid="timeline-list">
       {rows.map(({ age, item }) =>
         age ? (
-          <li key={age.record.id} className="rounded-xl border border-line bg-surface" data-item="age" data-id={age.record.id}>
-            <div className={cx('flex items-center gap-2 rounded-t-xl px-2 py-2', selected === age.record.id && 'bg-navy/10')}>
-              <IconButton label={collapsed.has(age.record.id) ? `Expand ${age.record.name}` : `Collapse ${age.record.name}`} className="size-7" onClick={() => toggle(age.record.id)}>
+          <li key={age.record.id} className="atlas-age" data-item="age" data-id={age.record.id}>
+            <div className="atlas-age-head flex items-center gap-2 px-1 py-1.5" data-selected={selected === age.record.id ? 'yes' : undefined}>
+              <button type="button" aria-label={collapsed.has(age.record.id) ? `Expand ${age.record.name}` : `Collapse ${age.record.name}`} title={collapsed.has(age.record.id) ? 'Expand' : 'Collapse'} className="atlas-chevron" onClick={() => toggle(age.record.id)}>
                 {collapsed.has(age.record.id) ? <ChevronRight className="size-4" /> : <ChevronDown className="size-4" />}
-              </IconButton>
-              <span className="size-3.5 shrink-0 rounded" style={{ background: age.color }} />
-              <button type="button" className="min-w-0 flex-1 truncate text-left font-display text-[1.05rem] uppercase tracking-[0.04em]" onClick={() => onSelect(age.record.id)}>
+              </button>
+              <span className="size-3.5 shrink-0 border border-[#3b2f22]/60" style={{ background: age.color }} />
+              <button type="button" className="min-w-0 flex-1 truncate text-left font-fell text-[1.4rem] leading-tight tracking-[0.03em] text-[#2c2217]" onClick={() => onSelect(age.record.id)}>
                 {age.record.name || 'Untitled'}
               </button>
-              <span className="shrink-0 text-xs text-muted">
+              <span className="shrink-0 italic text-[#6e5b41]">
                 {formatDate(age.start)} – {formatDate(age.end)} · {items.filter((it) => inAge(it, age)).length}
               </span>
             </div>
-            {!collapsed.has(age.record.id) && <ul className="space-y-0.5 px-1 pb-2">{items.filter((it) => inAge(it, age)).map(itemRow)}</ul>}
+            {!collapsed.has(age.record.id) && <ul className="pb-2 pl-9">{items.filter((it) => inAge(it, age)).map(itemRow)}</ul>}
           </li>
         ) : (
           itemRow(item!)

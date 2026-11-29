@@ -635,3 +635,59 @@
     font-size: 0.92rem;
   }
 }
+
+/* ---------------------------------------------------------------- atlas sheets
+   The diplomacy web's and the timeline's main areas (Caleb: in the atlas style, always, whatever
+   the look switch says): the atlas page's parchment (the paper image is set inline), ink and
+   type. Their toolbars and side panels stay in the app's style, as beside an entry page. */
+@layer components {
+  .atlas-sheet {
+    --page-ink: #3b2f22;
+    --page-sepia: #6e5b41;
+    --page-mark: #7c2f1d;
+    color: var(--page-ink);
+    background-color: #efe6d0;
+    background-blend-mode: multiply;
+    font-family: var(--font-garamond);
+  }
+  /* The timeline as a list: a ledger of dates and names; ages as sections under a double rule. */
+  .atlas-row {
+    display: flex;
+    width: 100%;
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 0.2rem 0.75rem;
+    text-align: left;
+    font-size: 1.08rem;
+    line-height: 1.45;
+  }
+  .atlas-row:hover {
+    background: rgba(59, 47, 34, 0.07);
+  }
+  .atlas-row[data-selected='yes'],
+  .atlas-age-head[data-selected='yes'] {
+    background: rgba(124, 47, 29, 0.12);
+    box-shadow: inset 3px 0 0 var(--page-mark);
+  }
+  .atlas-date {
+    width: 11rem;
+    flex-shrink: 0;
+    color: var(--page-sepia);
+    font-size: 0.98rem;
+  }
+  .atlas-age {
+    border-top: 3px double rgba(59, 47, 34, 0.75);
+    border-bottom: 1px solid rgba(59, 47, 34, 0.3);
+    margin: 0.6rem 0;
+  }
+  .atlas-chevron {
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    color: var(--page-ink);
+  }
+  .atlas-chevron:hover {
+    background: rgba(59, 47, 34, 0.08);
+  }
+}

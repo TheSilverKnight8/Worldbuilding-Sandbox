@@ -66,3 +66,7 @@ export function paperTexture(): HTMLCanvasElement {
 /** How many map units one paper tile covers. */
 export const PAPER_TILE_UNITS = 180;
 export const PAPER_TILE_PIXELS = SIZE;
+
+let paperDataUrl: string | null = null;
+/** The parchment tile as an image URL, for pages drawn on the atlas's paper (entry pages, the diplomacy web, the timeline). */
+export const paperUrl = () => (paperDataUrl ??= paperTexture().toDataURL('image/png'));

@@ -756,6 +756,23 @@ The spec: a language stores general rules (common and avoided letters or sounds,
 | Language page | **Names**: pick the kind (settlement, nation, feature, personal name) and make ten; click one to copy it. A box checks any name. A language with no rules says what to fill in. |
 | Beside entry names | Under a settlement's, nation's, feature's or culture's name: its language (a link), the name's fit score, and suggestions of its kind (a culture's name is read like a nation's); clicking one makes it the name. A feature with no culture under it on the map offers a language to pick (not stored). An entry with no language through its culture shows nothing. |
 
+## The diplomacy web and the timeline in the atlas style (after Stage 11)
+
+Caleb asked for the diplomacy web and the timeline to be in the atlas style too. His answers:
+
+| Question | Caleb |
+| --- | --- |
+| Which looks | Atlas only: always the atlas style, whatever the look switch says. |
+| How much | The main area only, as on the Entries screen: the web over the map, and the timeline's line and list. The toolbar and the right-hand panel stay in the app's style. |
+| Samples | None: build it, then he judges. |
+
+| Item | Choice |
+| --- | --- |
+| Paper and type | The atlas page's parchment and inks (`.atlas-sheet` in `src/index.css`, the paper image shared with entry pages as `paperUrl()` in `src/lib/map/paper.ts`); EB Garamond for text, IM Fell English SC for headings. |
+| The web | The faded map inside a double frame, as round a printed map; the "Not on the map" strip on the same faded paper behind a double rule. Markers outlined in ink (a nation now a ringed circle, as a capital on a map). Names in the map's own type: nations in IM Fell English SC, cultures in IM Fell English italic, factions in IM Fell English, with a paper halo; each name goes under its marker, or above, right or left where that is taken. Strands keep their colors by type, as inks (a little darker and less bright: friendly olive, tense ochre, hostile brick, trade ink blue), each on a pale edge so it reads over the map; the panel's swatches and entry pages' relations use the same colors. A selection is marked in the atlas's red-brown. |
+| The line | Ages as bands with a thin inner rule and names in small capitals; the line a double rule; dates in Garamond; events as ink dots and bars, founding dates as brown diamonds and in italic; the selected one in red-brown. Fit leaves room at the right for the last names. |
+| The list | A ledger: dates in brown, names in Garamond; each age a section under a double rule, its name in small capitals, its dates and count on the right; the selected row washed red-brown with a mark at its left. |
+
 ## Data structure (agreed with Caleb)
 
 In `src/lib/world/types.ts`. Settled in Stage 1 because it is costly to change once material is entered.
