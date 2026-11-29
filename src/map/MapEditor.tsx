@@ -858,7 +858,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 ]}
               />
               {riverTool === 'erase' && sizeControl}
-              <span className="min-w-0 truncate text-sm text-muted">{riverTool === 'draw' ? 'Drag from the source to the mouth.' : riverTool === 'route' ? 'Click where the river starts.' : riverTool === 'erase' ? 'Brush over rivers: each one touched goes.' : 'Click a river to select it.'}</span>
+              <span className="min-w-0 truncate text-sm text-muted" style={{ flexShrink: 1 }}>{riverTool === 'draw' ? 'Drag from the source to the mouth.' : riverTool === 'route' ? 'Click where the river starts.' : riverTool === 'erase' ? 'Brush over rivers: each one touched goes.' : 'Click a river to select it.'}</span>
             </>
           ) : mode === 'decorations' ? (
             <>
@@ -873,7 +873,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 ]}
               />
               {decoTool === 'erase' && sizeControl}
-              <span className="min-w-0 truncate text-sm text-muted">{decoTool === 'place' ? 'Click to place it.' : decoTool === 'erase' ? 'Brush over decorations: each one touched goes.' : 'Click a decoration; drag to move it.'}</span>
+              <span className="min-w-0 truncate text-sm text-muted" style={{ flexShrink: 1 }}>{decoTool === 'place' ? 'Click to place it.' : decoTool === 'erase' ? 'Brush over decorations: each one touched goes.' : 'Click a decoration; drag to move it.'}</span>
             </>
           ) : mode === 'roads' ? (
             <>
@@ -898,7 +898,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 ]}
               />
               {roadTool === 'erase' && sizeControl}
-              <span className="min-w-0 truncate text-sm text-muted">{roadTool === 'polygons' ? 'Drag along the road.' : roadTool === 'freehand' ? 'Click its points; double-click or Enter to finish.' : roadTool === 'erase' ? (roadWater ? 'Brush over maritime routes: each one touched goes.' : 'Brush over roads: each one touched goes.') : 'Click a road; drag along it to mark a stretch.'}</span>
+              <span className="min-w-0 truncate text-sm text-muted" style={{ flexShrink: 1 }}>{roadTool === 'polygons' ? 'Drag along the road.' : roadTool === 'freehand' ? 'Click its points; double-click or Enter to finish.' : roadTool === 'erase' ? (roadWater ? 'Brush over maritime routes: each one touched goes.' : 'Brush over roads: each one touched goes.') : 'Click a road; drag along it to mark a stretch.'}</span>
             </>
           ) : mode === 'cliffs' ? (
             <>
@@ -913,7 +913,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 ]}
               />
               {cliffTool === 'erase' && sizeControl}
-              <span className="min-w-0 truncate text-sm text-muted">{cliffTool === 'draw' ? 'Drag along the cliff; the drop is on your right.' : cliffTool === 'erase' ? 'Brush over cliffs: each one touched goes.' : 'Click a cliff to select it.'}</span>
+              <span className="min-w-0 truncate text-sm text-muted" style={{ flexShrink: 1 }}>{cliffTool === 'draw' ? 'Drag along the cliff; the drop is on your right.' : cliffTool === 'erase' ? 'Brush over cliffs: each one touched goes.' : 'Click a cliff to select it.'}</span>
             </>
           ) : mode === 'text' ? (
             <>
@@ -928,7 +928,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 ]}
               />
               {textTool === 'erase' && sizeControl}
-              <span className="min-w-0 truncate text-sm text-muted">{textTool === 'add' ? 'Click to add text, or drag along a line.' : textTool === 'erase' ? 'Brush over text: each piece touched goes.' : 'Click text to select it; drag to move it.'}</span>
+              <span className="min-w-0 truncate text-sm text-muted" style={{ flexShrink: 1 }}>{textTool === 'add' ? 'Click to add text, or drag along a line.' : textTool === 'erase' ? 'Brush over text: each piece touched goes.' : 'Click text to select it; drag to move it.'}</span>
             </>
           ) : mode === 'nodes' ? (
             <span className="text-sm text-muted">Click an icon or text to make it a node, or to see the entry it stands for.</span>
@@ -965,7 +965,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                   <span className="w-20 font-mono text-xs text-ink">{plantDensity} a polygon</span>
                 </label>
               )}
-              <span className="min-w-0 truncate text-sm text-muted">
+              <span className="min-w-0 truncate text-sm text-muted" style={{ flexShrink: 1 }}>
                 {iconTool === 'place'
                   ? iconBrush
                     ? 'Brush over polygons with no icon yet.'
