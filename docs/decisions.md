@@ -767,6 +767,25 @@ In `src/lib/world/types.ts`. Settled in Stage 1 because it is costly to change o
 - **Blobs** (attached images, map data) are stored apart from the records, and records refer to them by blob ID.
 - Every stored world and exported file has a **format version**. When the shape changes, `upgrade()` in `src/lib/world/format.ts` brings older worlds and files forward.
 
+## Exporting the map (after Stage 11)
+
+Caleb asked to be able to export the map as an image and as a heightmap (not in `SPEC.md`; he chose to have it built rather than added to the spec first). His answers:
+
+| Question | Caleb |
+| --- | --- |
+| The image's look | The look on screen. |
+| What the image holds | What is on screen. |
+| Its size | Chosen at export. |
+| What the heightmap is for | To look at or edit: an ordinary grayscale image. |
+
+| Item | Choice |
+| --- | --- |
+| Where | **Export** over the map's top-right corner, beside the look switch: a size, then **Save the map image** or **Save the heightmap**. It says what the image will show (the look, and the overlays switched on) and what white stands for. |
+| The image | The whole map (not only the part in the window), drawn by the same renderer from the same scene as the screen, so it is what the map shows: text, roads, decorations, rivers, cliffs, icons, and the region and elevation overlays switched on (and the overlay being painted, in Regions mode). Sizes are in map units, so a larger image is the same map in more detail, like zooming in; every icon's drawing is made at the size needed before drawing. A PNG named after the world ("Name map.png"). |
+| Sizes | 2,000, 4,000 or 8,000 pixels wide, the height from the map's shape. A size over 16,384 pixels a side or 64 million pixels in all is offered but greyed out ("too large to make"): Chrome's canvas stops at 32,767 pixels a side and about 268 million in all, and memory runs out sooner. At 8,000 × 6,000 the image took about 6 seconds here and is about 45 MB. |
+| The heightmap | The same width. Grey, linear: black is sea level, white the map's highest point (heights as the map uses them: painted, raised by icons and cliffs); the height of white is in the file name ("Name heightmap 0-3521 m.png") and in the menu. Each polygon's height is exact at its middle and runs straight between neighboring middles (across the triangles between them), so slopes are smooth and the highest point is exactly white. The land is cut to the coast as drawn; the sea and lakes (no depth) are black, and the land slopes down to them. An ordinary PNG (grey in all three colors), which opens anywhere; at 256 greys, low land on a map with high peaks is dark. |
+| Stored | Nothing: both are made from the map when saved. No format change. |
+
 ## Cleanup of simulation leftovers (before Stage 2)
 
 | Removed | Why | Effect on saved worlds |

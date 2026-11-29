@@ -160,7 +160,7 @@ function heightColor(h: number) {
   return stops[stops.length - 1][1];
 }
 
-function polyPath(path: Path2D, pts: Float32Array, close: boolean) {
+export function polyPath(path: Path2D, pts: Float32Array, close: boolean) {
   if (pts.length < 4) return;
   path.moveTo(pts[0], pts[1]);
   for (let i = 2; i < pts.length; i += 2) path.lineTo(pts[i], pts[i + 1]);
@@ -183,14 +183,19 @@ export class MapRenderer {
     this.lctx = this.layer.getContext('2d')!;
   }
 
+  /** Drawing a picture to save (`pixels` given): every icon's sprite is made before it is drawn. */
+  private whole = false;
+
   /**
    * Draws the whole visible map. `quick` leaves out the blurred shading and the
-   * soft blending, for drawing while a brush stroke is under way.
+   * soft blending, for drawing while a brush stroke is under way. `pixels` draws at that size,
+   * a pixel to a unit of the view, instead of the canvas's size on screen (exporting the map).
    */
-  draw(view: View, scene: Scene, style: MapStyle, quick = false) {
-    const dpr = window.devicePixelRatio || 1;
-    const cw = Math.max(1, Math.round(this.canvas.clientWidth * dpr));
-    const ch = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
+  draw(view: View, scene: Scene, style: MapStyle, quick = false, pixels?: { width: number; height: number }) {
+    this.whole = !!pixels;
+    const dpr = pixels ? 1 : window.devicePixelRatio || 1;
+    const cw = pixels ? pixels.width : Math.max(1, Math.round(this.canvas.clientWidth * dpr));
+    const ch = pixels ? pixels.height : Math.max(1, Math.round(this.canvas.clientHeight * dpr));
     for (const c of [this.canvas, this.layer])
       if (c.width !== cw || c.height !== ch) {
         c.width = cw;
@@ -953,7 +958,7 @@ export class MapRenderer {
     // While a brush stroke is under way, icons under 8 pixels wide are left out (they come back when it ends), so painting stays quick.
     const smallest = quick ? 8 : 0;
     if (!scene.icons.length && !scene.cliffs.length && !scene.roads?.length) return;
-    beginIconFrame();
+    beginIconFrame(this.whole ? Infinity : undefined);
     const ctx = this.lctx;
     const cw = this.canvas.width;
     const ch = this.canvas.height;
