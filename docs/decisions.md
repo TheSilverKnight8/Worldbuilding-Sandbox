@@ -773,6 +773,27 @@ Caleb asked for the diplomacy web and the timeline to be in the atlas style too.
 | The line | Ages as bands with a thin inner rule and names in small capitals; the line a double rule; dates in Garamond; events as ink dots and bars, founding dates as brown diamonds and in italic; the selected one in red-brown. Fit leaves room at the right for the last names. |
 | The list | A ledger: dates in brown, names in Garamond; each age a section under a double rule, its name in small capitals, its dates and count on the right; the selected row washed red-brown with a mark at its left. |
 
+## Maritime routes and the Routes switch (after the map export)
+
+Caleb asked whether roads can be switched off (they could not: only the region and elevation overlays could) and for maritime routes, simple dashed lines too, through rivers and lakes as well where that is realistic. His answers:
+
+| Question | Caleb |
+| --- | --- |
+| Where they run | Whatever is realistic for the real world. |
+| Drawing | Both tools, as roads have. |
+| Look | Longer, finer dashes. |
+| A show/hide switch | One switch for roads and maritime routes. |
+
+What is realistic, looked up rather than assumed: boats went by sea, across lakes and along navigable rivers; where a river had falls or rapids, or one waterway was parted from the next by land, the boat was carried over the land (a portage) ([Portage](https://www.Wikipedia.com/wiki/Portage), [Portages and Water Routes](https://www.encyclopedia.com/history/dictionaries-thesauruses-pictures-and-press-releases/portages-and-water-routes)).
+
+| Item | Choice |
+| --- | --- |
+| Stored | A maritime route is a road marked `water: true` (format 13); its points as for a road. It has no stretches (no bridges, tunnels, passes or walls). Older worlds' roads are all land roads, so the upgrade changes nothing. |
+| Drawing it | Roads mode has **Road** / **Maritime** for new routes, beside the tools. **On polygons** (dragged): on the sea and lakes through the middles of the water polygons the drag passes over, each joined to the one before over water where it can be; over land within a polygon of a river, along that river's own drawn line (once on a river it keeps to it within 1.6 polygons); over other land, straight along the drag, a point every half polygon (the boat carried: round a waterfall, from one waterway to the next, or from a port to the water). **Freehand**: through the points clicked. |
+| Look | Longer, finer dashes than a road, in the same ink: dashes 0.85 of a polygon with 0.5 gaps, 0.05 wide (a road: 0.42 and 0.26, 0.085 wide). Evened out more than a road over water (the middles of polygons zigzag), not along rivers or over land, so it stays on the river. Over the rivers and under the icons, like roads. Plants are not kept off it. |
+| Selecting | **Select** picks roads and maritime routes alike; a maritime route shows its length and **Delete** (no stretches to mark). Undo and redo. |
+| The Routes switch | **Routes**, over the map's top-right corner beside Regions and Elevation, shows or hides roads and maritime routes together, remembered per world on this computer (shown unless switched off). Roads mode always shows them. A hidden road hides all its drawing (bridges, tunnels, walls) and gives its ground back to the plants. An exported image shows what the switch shows. |
+
 ## SPEC.md brought in line (after the map export)
 
 Caleb asked for all the documentation to be updated, `SPEC.md` included. Changed in `SPEC.md`, from his answers recorded above:

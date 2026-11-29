@@ -60,3 +60,8 @@ export function shownRegionsFor(worldId: string): ShownRegions {
 export function setShownRegions(worldId: string, s: ShownRegions) {
   regionsFor(worldId).set(`${s.nation ? 'n' : ''}${s.culture ? 'c' : ''}${s.faction ? 'f' : ''}`);
 }
+
+// Whether roads and maritime routes are shown on the map (Caleb: one switch for both), per world; shown unless switched off.
+const routesFor = (worldId: string) => stored(`worldbuilding-sandbox:routes-shown:${worldId}`);
+export const routesShownFor = (worldId: string) => routesFor(worldId).get() !== 'off';
+export const setRoutesShown = (worldId: string, on: boolean) => routesFor(worldId).set(on ? 'on' : 'off');

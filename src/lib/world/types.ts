@@ -160,6 +160,11 @@ export interface Road {
   points: [number, number][];
   /** Stretches set by hand, in order along the road. */
   stretches?: RoadStretch[];
+  /**
+   * A maritime route (format 13, Caleb): over the sea and lakes and along rivers, carried over
+   * land where it crosses it; drawn in longer, finer dashes, with no stretches.
+   */
+  water?: true;
 }
 
 /** The kinds of map text, as in Nortantis (Caleb), each with its own font and size. */

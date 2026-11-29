@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { Flag, Hand, Layers, Maximize, PaintBucket, Paintbrush, Redo2, Undo2 } from 'lucide-react';
+import { Flag, Hand, Layers, Maximize, PaintBucket, Paintbrush, Redo2, Route, Undo2 } from 'lucide-react';
 import { Input, Kbd, Segmented, cx } from '../components/ui';
 import { addEntry, emitMap, getMap, getMapVersion, mapEdited, regionSlotFor, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts } from '../lib/store';
 import { defaultDecorationSize } from '../lib/map/decorations';
@@ -11,7 +11,7 @@ import { RoadsPanel } from './RoadsPanel';
 import type { NodeTarget } from '../lib/map/nodes';
 import type { EntryKind } from '../lib/world/entries';
 import { NodesPanel } from './NodesPanel';
-import { lookFor, onLookChange, setLook, setShownRegions, shownRegionsFor, type ShownRegions } from '../lib/session';
+import { lookFor, onLookChange, routesShownFor, setLook, setRoutesShown, setShownRegions, shownRegionsFor, type ShownRegions } from '../lib/session';
 import { RegionsPanel } from './RegionsPanel';
 import { colorOf } from '../lib/world/colors';
 import { REGION_LAYERS, type RegionLayer } from '../lib/world/types';
@@ -40,6 +40,8 @@ type Mode = PaintMode | 'rivers' | 'cliffs' | 'roads' | 'icons' | 'text' | 'deco
 const clicking = (m: Mode) => m === 'icons' || m === 'rivers' || m === 'cliffs' || m === 'roads' || m === 'text' || m === 'decorations' || m === 'nodes';
 
 const km = (n: number) => `${Math.round(n).toLocaleString()} km`;
+/** No roads: what the map draws while roads and maritime routes are switched off. */
+const NO_ROADS: Road[] = [];
 /** A size in km: whole km above 10, one decimal below. */
 const kmShort = (n: number) => (n >= 10 ? `${Math.round(n).toLocaleString()} km` : `${n.toFixed(1)} km`);
 
@@ -65,6 +67,13 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   // The region overlays shown (Stage 9), remembered per world on this computer.
   const [shown, setShown] = useState<ShownRegions>(() => shownRegionsFor(world.id));
   const [regionsMenu, setRegionsMenu] = useState(false);
+  // Roads and maritime routes shown (Caleb: one switch for both), remembered per world; always shown in Roads mode.
+  const [routesShown, setRoutesShownState] = useState(() => routesShownFor(world.id));
+  const toggleRoutes = () =>
+    setRoutesShownState((v) => {
+      setRoutesShown(world.id, !v);
+      return !v;
+    });
   const toggleShown = (l: RegionLayer) =>
     setShown((s) => {
       const next = { ...s, [l]: !s[l] };
@@ -341,6 +350,8 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   // ------------------------------------------------------------ roads (Stage 8)
 
   const [roadTool, setRoadTool] = useState<RoadTool>('polygons');
+  /** What new routes are: roads, or maritime routes. */
+  const [roadWater, setRoadWater] = useState(false);
   const [selectedRoad, setSelectedRoad] = useState<string | null>(null);
   const [markedStretch, setMarkedStretch] = useState<{ from: number; to: number } | null>(null);
   const road = selectedRoad ? (map.roads.find((r) => r.id === selectedRoad) ?? null) : null;
@@ -362,11 +373,11 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   );
   const addRoad = useCallback(
     (points: [number, number][]) => {
-      const r: Road = { id: newId(), points };
+      const r: Road = roadWater ? { id: newId(), points, water: true } : { id: newId(), points };
       changeRoads([...map.roads, r]);
       setSelectedRoad(r.id);
     },
-    [map.roads, changeRoads],
+    [map.roads, changeRoads, roadWater],
   );
   const deleteRoad = useCallback(() => {
     if (!selectedRoad) return;
@@ -719,12 +730,21 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
             </>
           ) : mode === 'roads' ? (
             <>
+              <Segmented<'road' | 'water'>
+                value={roadWater ? 'water' : 'road'}
+                onChange={(v) => setRoadWater(v === 'water')}
+                size="sm"
+                options={[
+                  { value: 'road', label: 'Road', title: 'New routes are roads, on land' },
+                  { value: 'water', label: 'Maritime', title: 'New routes are maritime routes: over the sea and lakes, and along rivers' },
+                ]}
+              />
               <Segmented<RoadTool>
                 value={roadTool}
                 onChange={setRoadTool}
                 size="sm"
                 options={[
-                  { value: 'polygons', label: 'On polygons', title: 'Drag along where a road runs: it goes through the middles of the polygons you drag over' },
+                  { value: 'polygons', label: 'On polygons', title: roadWater ? 'Drag along where a route runs: through the middles of the water polygons you drag over, and along rivers' : 'Drag along where a road runs: it goes through the middles of the polygons you drag over' },
                   { value: 'freehand', label: 'Freehand', title: 'Click each point of the road; double-click or press Enter to finish' },
                   { value: 'select', label: 'Select', title: 'Click a road to select it; drag along it to mark a stretch' },
                 ]}
@@ -838,10 +858,11 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
             onAddCliff={addCliff}
             onSelectCliff={setSelectedCliff}
             texts={map.texts}
-            roads={map.roads}
+            roads={routesShown || mode === 'roads' ? map.roads : NO_ROADS}
             regionLayers={regionLayers}
             roadMode={mode === 'roads'}
             roadTool={roadTool}
+            roadWater={roadWater}
             selectedRoad={selectedRoad}
             markedStretch={markedStretch}
             onAddRoad={addRoad}
@@ -900,6 +921,16 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 </div>
               )}
             </div>
+            <button
+              type="button"
+              aria-pressed={routesShown}
+              title={mode === 'roads' ? 'Roads and maritime routes (always shown in Roads mode)' : 'Roads and maritime routes'}
+              onClick={toggleRoutes}
+              className={cx('flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition', routesShown ? 'border-navy bg-navy text-on-accent' : 'border-line bg-raised text-muted hover:text-ink')}
+            >
+              <Route className="size-4" />
+              Routes
+            </button>
             <button
               type="button"
               aria-pressed={overlay}
@@ -994,6 +1025,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
       ) : mode === 'roads' ? (
         <RoadsPanel
           tool={roadTool}
+          water={roadWater}
           selected={road}
           drawing={roadArt}
           lengthKm={roadLengthKm}

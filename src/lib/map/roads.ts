@@ -16,6 +16,11 @@ import type { RiverShape } from './rivers';
 // along both sides) and a bridge over other water are set by hand. Where a road goes down a
 // cliff's face it zigzags down it (switchbacks). Over water with no bridge it is not drawn.
 // Caleb picked the look from samples: a dashed line, the road hidden inside a tunnel.
+//
+// Maritime routes (after Stage 11, Caleb: wherever is realistic) are roads marked `water`: over
+// the sea and lakes and along rivers, as boats went; where a route crosses land (round a
+// waterfall, or from one waterway to the next) the boat was carried, as on a portage, and the
+// line runs on across it. Drawn in longer, finer dashes (his pick), with no stretches.
 
 /** What a stretch of a road is drawn as: its kind, or water (not drawn) or a cliff's face (drawn as switchbacks over the face). */
 export type Piece = RoadKind | 'water' | 'face';
@@ -30,6 +35,8 @@ export interface Bridge {
 /** A road as drawn, worked out once per road: in map units. */
 export interface RoadDrawing {
   id: string;
+  /** A maritime route: only its line is drawn (no pieces, bridges or walls). */
+  water?: boolean;
   box: [number, number, number, number];
   /** The road's line (smoothed) in stretches of one kind each: where each runs along the road's points (from, to), and whether it was set by hand. */
   pieces: { kind: Piece; pts: Pt[]; from: number; to: number; hand: boolean }[];
@@ -91,8 +98,8 @@ interface Sample {
   a: number;
 }
 
-/** The road's smoothed line, every `step` along it, evened out over `smoothing` either way. */
-function samplesOf(points: Pt[], step: number, smoothing: number): Sample[] {
+/** The road's smoothed line, every `step` along it, evened out over `smoothing` either way (except where `keep` says a point stays put). */
+function samplesOf(points: Pt[], step: number, smoothing: number, keep?: (x: number, y: number) => boolean): Sample[] {
   const run = roadRun(points);
   const line = chaikin3(
     points.map((p, i) => [p[0], p[1], run[i]]),
@@ -118,10 +125,12 @@ function samplesOf(points: Pt[], step: number, smoothing: number): Sample[] {
   out.push({ x: lx, y: ly, s: ls, a: 0 });
   // Evened out along about a polygon either way (the middles of polygons zigzag), the ends kept where they are.
   const k = Math.max(1, Math.round(smoothing / step));
+  const fixed = keep ? out.map((p) => keep(p.x, p.y)) : null;
   for (let pass = 0; pass < 2 && out.length > 2; pass++) {
     const xs = out.map((p) => p.x);
     const ys = out.map((p) => p.y);
     for (let i = 1; i < out.length - 1; i++) {
+      if (fixed?.[i]) continue;
       const w = Math.min(k, i, out.length - 1 - i);
       let sx = 0;
       let sy = 0;
@@ -186,6 +195,37 @@ export function roadDrawings(roads: Road[], g: Graph, noisy: NoisyEdges, land: U
   const out: RoadDrawing[] = [];
   for (const road of roads) {
     if (road.points.length < 2) continue;
+    if (road.water) {
+      // A maritime route: its line, evened out where it runs through the middles of water
+      // polygons (they zigzag; more than a road, so a crossing reads as a smooth curve), kept as
+      // it is along rivers and over land.
+      const S = samplesOf(road.points, step, sp * 1.3, (x, y) => {
+        const c = cellAt(g, x, y);
+        return c >= 0 && land[c] === 1;
+      });
+      if (S.length < 2) continue;
+      const xs = S.map((p) => p.x);
+      const ys = S.map((p) => p.y);
+      const pad = sp;
+      const empty = new Path2D();
+      out.push({
+        id: road.id,
+        water: true,
+        box: [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad],
+        pieces: [],
+        line: S.map((p) => [p.x, p.y, p.s]),
+        bridges: [],
+        rims: empty,
+        faces: empty,
+        slopes: empty,
+        walls: empty,
+        battlements: empty,
+        towers: [],
+        portals: [],
+        switchbacks: [],
+      });
+      continue;
+    }
     const r = seededRandom(hashId(road.id));
     const S = samplesOf(road.points, step, sp * 0.6);
     if (S.length < 2) continue;
@@ -498,6 +538,144 @@ export function snapRoad(g: Graph, pts: Pt[]): Pt[] | null {
   return out.map((c) => [g.centers[c * 2], g.centers[c * 2 + 1]]);
 }
 
+/** The fewest water cells from a to b (both included, both water), no more than `limit` steps out; null if none. */
+function waterPath(g: Graph, land: Uint8Array, a: number, b: number, limit: number): number[] | null {
+  const from = new Map<number, number>([[a, -1]]);
+  let front = [a];
+  for (let step = 0; step < limit && front.length; step++) {
+    const next: number[] = [];
+    for (const c of front)
+      for (const n of neighbors(g, c)) {
+        if (from.has(n) || land[n]) continue;
+        from.set(n, c);
+        if (n === b) {
+          const path = [b];
+          let q = c;
+          while (q !== -1) {
+            path.push(q);
+            q = from.get(q)!;
+          }
+          return path.reverse();
+        }
+        next.push(n);
+      }
+    front = next;
+  }
+  return null;
+}
+
+/**
+ * A maritime route drawn by dragging (Caleb: as roads have it): on the sea and lakes, through
+ * the middles of the water polygons the stroke passes over (each joined to the one before over
+ * water where it can be); along a river (where the stroke runs over land within a polygon of
+ * one), the river's own line between where it joined and left it; over other land, straight
+ * along the stroke (the boat carried). Null if it is too short.
+ */
+export function snapWaterRoute(g: Graph, land: Uint8Array, rivers: { pts: Pt[] }[], pts: Pt[]): Pt[] | null {
+  if (!pts.length) return null;
+  const sp = g.spacing;
+  // A stroke over land within a polygon of a river is taken to follow it; once on a river it keeps to it a little further out.
+  const reach = sp;
+  const keepOn = sp * 1.6;
+  // The stroke, every quarter polygon.
+  const samples: Pt[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1];
+    const [bx, by] = pts[i];
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (sp * 0.25)));
+    for (let k = 1; k <= n; k++) samples.push([ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n]);
+  }
+  const boxes = rivers.map((r) => {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const [x, y] of r.pts) {
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x);
+      y1 = Math.max(y1, y);
+    }
+    return [x0 - keepOn, y0 - keepOn, x1 + keepOn, y1 + keepOn];
+  });
+  type Anchor = { kind: 'cell'; c: number } | { kind: 'river'; r: number; i: number } | { kind: 'land'; p: Pt };
+  const anchors: Anchor[] = [];
+  /** The nearest point of river r to (x, y) within `within`: [index, distance], or null. */
+  const nearest = (r: number, x: number, y: number, within: number): [number, number] | null => {
+    const b = boxes[r];
+    if (x < b[0] || y < b[1] || x > b[2] || y > b[3]) return null;
+    const rp = rivers[r].pts;
+    let bi = -1;
+    let bd = within;
+    for (let i = 0; i < rp.length; i++) {
+      const d = Math.hypot(rp[i][0] - x, rp[i][1] - y);
+      if (d < bd) {
+        bd = d;
+        bi = i;
+      }
+    }
+    return bi >= 0 ? [bi, bd] : null;
+  };
+  for (const [x, y] of samples) {
+    const c = cellAt(g, x, y);
+    if (c < 0) continue;
+    const last = anchors[anchors.length - 1];
+    if (!land[c]) {
+      if (!(last?.kind === 'cell' && last.c === c)) anchors.push({ kind: 'cell', c });
+      continue;
+    }
+    // On a river already: keep to it while within reach of it.
+    const keep = last?.kind === 'river' ? nearest(last.r, x, y, keepOn) : null;
+    if (keep && last?.kind === 'river') {
+      anchors.push({ kind: 'river', r: last.r, i: keep[0] });
+      continue;
+    }
+    let br = -1;
+    let bi = -1;
+    let bd = reach;
+    for (let r = 0; r < rivers.length; r++) {
+      const hit = nearest(r, x, y, bd);
+      if (hit) {
+        br = r;
+        bi = hit[0];
+        bd = hit[1];
+      }
+    }
+    anchors.push(br >= 0 ? { kind: 'river', r: br, i: bi } : { kind: 'land', p: [x, y] });
+  }
+  const out: Pt[] = [];
+  const add = (p: Pt) => {
+    const last = out[out.length - 1];
+    if (!last || Math.hypot(last[0] - p[0], last[1] - p[1]) > sp * 0.08) out.push([p[0], p[1]]);
+  };
+  const middle = (c: number): Pt => [g.centers[c * 2], g.centers[c * 2 + 1]];
+  let prev: Anchor | null = null;
+  let landSince = 0;
+  for (const a of anchors) {
+    if (a.kind === 'cell') {
+      if (prev?.kind === 'cell' && !neighbors(g, prev.c).includes(a.c)) for (const c of waterPath(g, land, prev.c, a.c, 8)?.slice(1, -1) ?? []) add(middle(c));
+      add(middle(a.c));
+    } else if (a.kind === 'river') {
+      if (prev?.kind === 'river' && prev.r === a.r) {
+        // Along the river from where the last sample met it to here.
+        const rp = rivers[a.r].pts;
+        const dir = a.i >= prev.i ? 1 : -1;
+        for (let i = prev.i + dir; dir > 0 ? i <= a.i : i >= a.i; i += dir) add(rp[i]);
+      } else add(rivers[a.r].pts[a.i]);
+    } else {
+      // Over land with no river: along the stroke, a point every half polygon.
+      if (prev?.kind !== 'land') landSince = 0;
+      if (landSince % 2 === 0) add(a.p);
+      landSince++;
+    }
+    prev = a;
+  }
+  const lastAnchor = anchors[anchors.length - 1];
+  if (lastAnchor?.kind === 'land') add(lastAnchor.p);
+  if (out.length < 2) return null;
+  return out;
+}
+
 /** The road under map point (x, y), within `tolerance` of its line, or null. */
 export function roadAt(drawings: RoadDrawing[], x: number, y: number, tolerance: number): string | null {
   let best: { id: string; d: number } | null = null;
@@ -561,6 +739,7 @@ export function nearRoads(drawings: RoadDrawing[], spacing: number) {
   const cell = spacing;
   const grid = new Map<string, Pt[]>();
   for (const d of drawings)
+    // Maritime routes have no pieces: plants are not kept off them.
     for (const p of d.pieces) {
       if (p.kind === 'water' || p.kind === 'tunnel') continue;
       for (const q of p.pts) {

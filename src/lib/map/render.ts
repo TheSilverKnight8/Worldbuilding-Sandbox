@@ -756,6 +756,18 @@ export class MapRenderer {
     ctx.setLineDash([]);
   }
 
+  /** A maritime route's line: longer, finer dashes than a road's, in the same ink (Caleb's pick). */
+  private waterLine(ctx: CanvasRenderingContext2D, pts: [number, number][], s: number, sp: number) {
+    const q = new Path2D();
+    q.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) q.lineTo(pts[i][0], pts[i][1]);
+    ctx.lineCap = 'butt';
+    ctx.lineWidth = Math.max(sp * 0.05, 0.75 / s);
+    ctx.setLineDash([sp * 0.85, sp * 0.5]);
+    ctx.stroke(q);
+    ctx.setLineDash([]);
+  }
+
   /**
    * Roads (Stage 8), over the rivers and under the icons: a pass's rock walls and a fortified
    * road's built walls, the road's line (not over water, not in a tunnel), and bridges over
@@ -770,6 +782,16 @@ export class MapRenderer {
     ctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
     ctx.lineJoin = 'round';
     for (const d of this.shownRoads(view, dpr, scene)) {
+      if (d.water) {
+        ctx.strokeStyle = line;
+        this.waterLine(
+          ctx,
+          d.line.map((q) => [q[0], q[1]]),
+          s,
+          sp,
+        );
+        continue;
+      }
       // Walls first: rock for a pass, stone for a fortified road.
       ctx.strokeStyle = ink;
       ctx.lineCap = 'round';

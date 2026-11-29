@@ -19,7 +19,7 @@ import type { NodeTarget } from '../lib/map/nodes';
 import type { Cliff, Decoration, MapText, PlacedIcon, RegionLayer, River, Road } from '../lib/world/types';
 import { regionDrawing, type RegionDrawing } from '../lib/map/regions';
 import { decorationAt, decorationBox } from '../lib/map/decorations';
-import { nearRoads, roadAt, roadDrawings, roadLineBetween, roadPosition, snapRoad, type RoadDrawing } from '../lib/map/roads';
+import { nearRoads, roadAt, roadDrawings, roadLineBetween, roadPosition, snapRoad, snapWaterRoute, type RoadDrawing } from '../lib/map/roads';
 
 export type Tool = 'brush' | 'fill' | 'hand';
 /** In Icons mode: place new icons, or select any icon (the app's own ones included). */
@@ -88,6 +88,8 @@ interface Props {
   /** Roads mode: clicks draw and select roads instead of painting. */
   roadMode: boolean;
   roadTool: RoadTool;
+  /** Roads mode: new routes are maritime routes (over water and along rivers), not roads. */
+  roadWater: boolean;
   selectedRoad: string | null;
   /** A stretch of the selected road marked by dragging along it (how far along its points). */
   markedStretch: { from: number; to: number } | null;
@@ -550,7 +552,7 @@ export function MapCanvas(props: Props) {
         const art = deriveRoads();
         const tol = 7 / viewRef.current.scale;
         const sel = selectedRoad ? art.find((d) => d.id === selectedRoad) : undefined;
-        if (sel && roadAt([sel], p.x, p.y, tol)) {
+        if (sel && !sel.water && roadAt([sel], p.x, p.y, tol)) {
           // Dragging along the selected road marks a stretch of it.
           const s = roadPosition(sel, p.x, p.y);
           (e.currentTarget as Element).setPointerCapture(e.pointerId);
@@ -734,8 +736,10 @@ export function MapCanvas(props: Props) {
       props.onMoveDeco(movingDeco.id, movingDeco.x, movingDeco.y);
       setMovingDeco(null);
     } else if (d?.kind === 'road' && draft) {
-      // A road drawn on polygons: through the middles of the polygons the stroke passes over.
-      const points = snapRoad(graph, draft);
+      // A road drawn on polygons: through the middles of the polygons the stroke passes over. A
+      // maritime route: through the middles of water polygons, and along rivers.
+      const land = getMap()?.land;
+      const points = props.roadWater && land ? snapWaterRoute(graph, land, derive().rivers, draft) : snapRoad(graph, draft);
       if (points) props.onAddRoad(points);
       setDraft(null);
     } else if (d?.kind === 'mark') {

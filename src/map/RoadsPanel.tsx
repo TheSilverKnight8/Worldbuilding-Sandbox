@@ -16,6 +16,8 @@ const KINDS = Object.keys(KIND_NAMES) as RoadKind[];
 
 interface Props {
   tool: RoadTool;
+  /** New routes are maritime routes. */
+  water: boolean;
   selected: Road | null;
   /** The selected road as drawn (its stretches), and its length in km. */
   drawing: RoadDrawing | null;
@@ -29,6 +31,12 @@ interface Props {
   onDelete: () => void;
   onDeselect: () => void;
 }
+
+const WATER_HELP: Record<RoadTool, string> = {
+  polygons: 'Drag along where the route runs: over the sea and lakes it goes through the middles of the water polygons you drag over; along a river it follows the river. Where you drag over other land, it runs straight across.',
+  freehand: 'Click each point the route runs through, anywhere; double-click or press Enter to finish (Backspace takes back a point, Escape drops the route).',
+  select: 'Click a road or maritime route to select it.',
+};
 
 const HELP: Record<RoadTool, string> = {
   polygons: 'Drag along where the road runs: it goes through the middles of the polygons you drag over, as in Nortantis, where settlements stand.',
@@ -51,7 +59,7 @@ function KindSelect({ label, value, water, onChange }: { label: string; value: R
 }
 
 /** Beside the map in Roads mode: how to draw roads, and the selected road's stretches. */
-export function RoadsPanel({ tool, selected, drawing, lengthKm, kmPerUnit, marked, onStretch, onClearMark, onDelete, onDeselect }: Props) {
+export function RoadsPanel({ tool, water, selected, drawing, lengthKm, kmPerUnit, marked, onStretch, onClearMark, onDelete, onDeselect }: Props) {
   const total = selected && drawing ? Math.max(...drawing.line.map((q) => q[2])) : 0;
   const km = (units: number) => {
     const v = units * kmPerUnit;
@@ -62,7 +70,24 @@ export function RoadsPanel({ tool, selected, drawing, lengthKm, kmPerUnit, marke
   const whole = selected?.stretches?.length === 1 && selected.stretches[0].from <= 1e-6 && selected.stretches[0].to >= total - 1e-6 ? selected.stretches[0].kind : selected?.stretches?.length ? null : 'auto';
   return (
     <aside className="scrollbar-thin flex w-72 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface">
-      {selected && (
+      {selected?.water && (
+        <section className="border-b border-line px-4 py-4" data-testid="selected-water-route">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="label-caps text-accent">Selected maritime route</h2>
+            <IconButton label="Done (Esc)" className="size-7" onClick={onDeselect}>
+              <X className="size-4" />
+            </IconButton>
+          </div>
+          <div className="space-y-4">
+            <p className="text-xs text-muted">{lengthKm >= 10 ? Math.round(lengthKm).toLocaleString() : lengthKm.toFixed(1)} km long.</p>
+            <Button size="sm" variant="danger" onClick={onDelete}>
+              <Trash2 className="size-4" />
+              Delete
+            </Button>
+          </div>
+        </section>
+      )}
+      {selected && !selected.water && (
         <section className="border-b border-line px-4 py-4">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="label-caps text-accent">Selected road</h2>
@@ -124,9 +149,14 @@ export function RoadsPanel({ tool, selected, drawing, lengthKm, kmPerUnit, marke
         </section>
       )}
       <section className="px-4 py-4">
-        <h2 className="label-caps mb-2 text-muted">Roads</h2>
-        <p className="text-xs text-muted">{HELP[tool]}</p>
-        <p className="mt-2 text-xs text-muted">A road is drawn in dashes. Where it goes down a cliff's face it zigzags down it; plants are kept off it.</p>
+        <h2 className="label-caps mb-2 text-muted">{water ? 'Maritime routes' : 'Roads'}</h2>
+        <p className="text-xs text-muted">{water ? WATER_HELP[tool] : HELP[tool]}</p>
+        <p className="mt-2 text-xs text-muted">
+          {water
+            ? 'A maritime route runs over the sea and lakes and along rivers, as boats went; where it crosses land (round a waterfall, or from one waterway to the next) the boat was carried. It is drawn in longer, finer dashes than a road.'
+            : "A road is drawn in dashes. Where it goes down a cliff's face it zigzags down it; plants are kept off it."}
+        </p>
+        <p className="mt-2 text-xs text-muted">Routes (over the map) shows or hides roads and maritime routes everywhere but here.</p>
       </section>
     </aside>
   );

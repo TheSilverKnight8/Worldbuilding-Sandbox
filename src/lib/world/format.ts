@@ -24,9 +24,10 @@ import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, type Cliff, type MapText, type
 //  11  Stage 8: decorations (MapInfo.decorations): compass roses, ships, scale bars.
 //  12  Stage 9: region overlays (MapInfo.regions: nations, cultures, factions, a grid each),
 //      and a map color on nations, cultures and factions.
+//  13  Maritime routes: a road may be marked `water` (over the sea and lakes, along rivers).
 
 export const FORMAT = 'worldbuilding-sandbox-world';
-export const FORMAT_VERSION = 12;
+export const FORMAT_VERSION = 13;
 
 /** The file extension for exported worlds. They are JSON text. */
 export const FILE_SUFFIX = '.world.json';
@@ -98,6 +99,7 @@ function upgrade(raw: Record<string, unknown>, from: number): Record<string, unk
     }
     o = { ...o, records };
   }
+  // 12 -> 13: roads may be maritime routes (`water`); older ones are all land roads, so nothing changes.
   return o;
 }
 
@@ -217,6 +219,12 @@ function readRoads(v: unknown, width: unknown, height: unknown): Road[] {
     if (points.length < 2) continue;
     ids.add(r.id);
     const road: Road = { id: r.id, points };
+    if (r.water === true) {
+      // A maritime route has no stretches.
+      road.water = true;
+      out.push(road);
+      continue;
+    }
     if (Array.isArray(r.stretches)) {
       const stretches = (r.stretches as unknown[])
         .slice(0, 2000)
