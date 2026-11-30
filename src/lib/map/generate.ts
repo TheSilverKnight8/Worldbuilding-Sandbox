@@ -35,9 +35,18 @@ export interface GenSettings {
   mountains: number;
   /** Climate, 0 (cold) to 1 (hot). */
   climate: number;
+  /**
+   * How much land may reach the map's edges (Caleb, like Nortantis's edge land setting): 0 keeps
+   * the sea all round the map; the more, the weaker the sea's pull at the edges, then a pull
+   * toward land there, as if the map were a window onto a bigger world. Missing reads as 0.
+   */
+  edges?: number;
 }
 
-export const DEFAULT_GEN: GenSettings = { land: 0.35, shape: 'continents', mountains: 0.5, climate: 0.5 };
+/** How hard the edges pull the ground down (into the sea) for a given setting: 0.8 at none (as before), none a little past the middle, then up toward land. */
+const EDGE_PULL = (edges: number) => 0.8 - 1.3 * edges;
+
+export const DEFAULT_GEN: GenSettings = { land: 0.35, shape: 'continents', mountains: 0.5, climate: 0.5, edges: 0 };
 
 /** The starter biomes generation paints with, by name; a cell's biome value is the index here plus one. */
 export const GEN_BIOMES = ['Forest', 'Pine forest', 'Jungle', 'Grassland', 'Desert', 'Swamp', 'Tundra', 'Ice'] as const;
@@ -250,6 +259,7 @@ export function generateMap(g: Graph, widthKm: number, heightKm: number, setting
   const detail = gradientNoise(mixSeed(seed, 3));
   const landShare = clamp(settings.land, 0.05, 0.85);
   const mountains = clamp(settings.mountains, 0, 1);
+  const edges = clamp(settings.edges ?? 0, 0, 1);
   const cx = (c: number) => g.centers[c * 2];
   const cy = (c: number) => g.centers[c * 2 + 1];
   const long = Math.max(W, H);
@@ -264,9 +274,9 @@ export function generateMap(g: Graph, widthKm: number, heightKm: number, setting
   for (const wgt of weights) {
     const r = Math.sqrt((area * wgt) / total / Math.PI);
     let best = { x: W / 2, y: H / 2, r, score: -Infinity };
-    // Spread them out: of a few tries, the one furthest from the others (and kept off the edges).
+    // Spread them out: of a few tries, the one furthest from the others (and kept off the edges, unless land may reach them).
     for (let t = 0; t < (count === 1 ? 1 : 12); t++) {
-      const m = Math.min(r * 0.7, Math.min(W, H) * 0.35);
+      const m = Math.min(r * 0.7, Math.min(W, H) * 0.35) * (1 - edges);
       const x = count === 1 ? W * (0.4 + rand() * 0.2) : m + rand() * (W - 2 * m);
       const y = count === 1 ? H * (0.4 + rand() * 0.2) : m + rand() * (H - 2 * m);
       let score = blobs.length ? Infinity : 0;
@@ -351,7 +361,8 @@ export function generateMap(g: Graph, widthKm: number, heightKm: number, setting
   const edge = Math.min(W, H) * 0.07;
   for (let c = 0; c < N; c++) {
     const e = Math.min(cx(c), cy(c), W - cx(c), H - cy(c));
-    const edgeFall = e < edge ? (1 - e / edge) ** 2 * 0.8 : 0;
+    // Near the edges: pulled down into the sea (no land at the edges), less so as more land may reach them, then pulled up.
+    const edgeFall = e < edge ? (1 - e / edge) ** 2 * EDGE_PULL(edges) : 0;
     raw[c] = base[c] + roughness * fbm(noise, cx(c) / (scale * 0.55), cy(c) / (scale * 0.55), 5) + ridge[c] * (0.15 + 0.25 * mountains) - rift[c] * 0.12 - edgeFall;
   }
   // The sea level that leaves the amount of land asked for above it.

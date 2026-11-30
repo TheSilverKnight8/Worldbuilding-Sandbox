@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
-import { AlertTriangle, BookOpen, Check, Globe2, History, Loader2, Map as MapIcon, Network } from 'lucide-react';
+import { AlertTriangle, BookOpen, Check, Globe2, History, Loader2, Map as MapIcon, Network, Pencil } from 'lucide-react';
 import { AppMark } from '../graphics/AppMark';
 import { CroswellLogo, CroswellMark } from '../graphics/Logo';
 import { APP_NAME } from '../config';
-import { flushSaves, useApp } from '../lib/store';
+import { flushSaves, renameWorld, useApp } from '../lib/store';
+import { promptDialog } from './dialogs';
 import { cx } from './ui';
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
@@ -39,10 +40,21 @@ export function AppShell({ children }: { children: ReactNode }) {
           </NavLink>
           {open.kind === 'ready' && (
             <>
-              <NavLink to={`/world/${open.world.id}`} className={navClass}>
+              {/* The world's name: click it to rename the world (Caleb). */}
+              <button
+                type="button"
+                className={cx(navClass({ isActive: true }), 'group')}
+                title="Rename this world"
+                aria-label={`Rename ${open.world.name}`}
+                onClick={async () => {
+                  const name = await promptDialog({ title: 'Rename world', label: 'Name', value: open.world.name, confirm: 'Rename' });
+                  if (name !== null) renameWorld(name);
+                }}
+              >
                 <Globe2 className="size-4" />
                 <span className="max-w-64 truncate">{open.world.name}</span>
-              </NavLink>
+                <Pencil className="size-3.5 opacity-60 group-hover:opacity-100" />
+              </button>
               {/* The world's views: the map, the entries, the diplomacy web, the timeline. */}
               <div className="ml-2 flex rounded-xl border border-line bg-raised p-0.5" aria-label="View">
                 <NavLink to={`/world/${open.world.id}`} end className={viewClass}>

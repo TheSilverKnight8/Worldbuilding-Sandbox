@@ -20,6 +20,7 @@ const SHAPES: { value: LandShape; label: string }[] = [
 ];
 const MOUNTAIN_WORDS = ['Barely any', 'Low', 'Moderate', 'High', 'Very high'];
 const CLIMATE_WORDS = ['Cold', 'Cool', 'Temperate', 'Warm', 'Hot'];
+const EDGE_WORDS = ['None', 'A little', 'Some', 'Much', 'A lot'];
 const word = (words: string[], v: number) => words[Math.min(words.length - 1, Math.floor(v * words.length))];
 
 /** Shown inside a world that has no map yet: start blank, or generate a map and keep one. */
@@ -138,6 +139,16 @@ export function MapSetup() {
                     onChange={(v) => setSettings({ ...settings, mountains: v })}
                   />
                   <Slider label="Climate" value={settings.climate} min={0} max={1} step={0.05} shown={word(CLIMATE_WORDS, settings.climate)} ends={['Cold', 'Hot']} onChange={(v) => setSettings({ ...settings, climate: v })} />
+                  <Slider
+                    label="Land at the edges"
+                    value={settings.edges ?? 0}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    shown={word(EDGE_WORDS, settings.edges ?? 0)}
+                    ends={['Sea all round', 'Land runs off the map']}
+                    onChange={(v) => setSettings({ ...settings, edges: v })}
+                  />
                   <p className="text-xs text-muted">The north of the map is colder than the south. Mountains, hills, volcanoes, plateaus, cliffs and rivers are made as if by hand, so each can be changed or deleted.</p>
                   <Button type="submit" variant={draft ? 'secondary' : 'primary'} loading={busy === 'generate'} disabled={!!problem || busy !== null}>
                     <Shuffle className="size-4" />

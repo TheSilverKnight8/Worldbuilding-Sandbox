@@ -773,6 +773,22 @@ Caleb asked for the diplomacy web and the timeline to be in the atlas style too.
 | The line | Ages as bands with a thin inner rule and names in small capitals; the line a double rule; dates in Garamond; events as ink dots and bars, founding dates as brown diamonds and in italic; the selected one in red-brown. Fit leaves room at the right for the last names. |
 | The list | A ledger: dates in brown, names in Garamond; each age a section under a double rule, its name in small capitals, its dates and count on the right; the selected row washed red-brown with a mark at its left. |
 
+## Land at the map's edges, and renaming worlds (after the map editing feedback)
+
+Caleb asked for map generation to be able to let land reach the edges, like Nortantis, and for worlds to be renamed if they could not be (they could not). His answers:
+
+| Question | Caleb |
+| --- | --- |
+| Land at the edges | A slider (not a switch). |
+| Where to rename a world | From its name in the header. |
+
+How Nortantis does it was read from its source, for behavior only ([MapSettings.java](https://github.com/jeheydorn/nortantis/blob/master/src/nortantis/MapSettings.java), [SettingsGenerator.java](https://github.com/jeheydorn/nortantis/blob/master/src/nortantis/SettingsGenerator.java)): an edge land probability beside a center one, both kept with the map; its random settings keep large maps' edges as sea. No on/off option was found.
+
+| Item | Choice |
+| --- | --- |
+| Land at the edges | **Land at the edges**, the last slider in the generated map's settings: None, A little, Some, Much, A lot (0 to 1, None to start), from "Sea all round" to "Land runs off the map". The generator pulled the ground down into the sea along the edges (a band 7% of the short side wide); the slider weakens that pull, takes it away a little past the middle, and turns it into a pull toward land toward the top, and the landmasses may sit closer to the edges. The amount of land stays as set (the sea level is still found from it). Measured on three maps: land on the cells along the edges 0 to 2% at None, 13 to 31% in the middle, 23 to 53% at A lot, land 35% every time. Settings without it (older code) read as None, giving the same maps as before. The setting is not stored with the map (generation runs at setup only). |
+| Renaming | The world's name in the header (the red button) is now a button, with a small pencil: it asks for the new name, with the old one filled in (Rename, Cancel; an empty name cannot be given). The name is trimmed and saved, and the Worlds page shows it. Before, that button went to the map view, which the Map button beside it also does. |
+
 ## Map editing feedback (after the maritime routes)
 
 Caleb's feedback: zooming far in redrew too soon and made things pop in and out; an erase brush; icons should disappear under water drawn over them; icons as brushes, closer to Nortantis; no polygon highlight where a tool does not work on whole polygons (an edge highlight for rivers and cliffs); a brush should highlight every polygon in its circle. His answers:

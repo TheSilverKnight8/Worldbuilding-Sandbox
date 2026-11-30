@@ -277,6 +277,12 @@ export function updateWorld(fn: (doc: WorldDoc) => WorldDoc) {
   markDirty();
 }
 
+/** Renames the open world (Caleb: from its name in the header). An empty name keeps the old one. */
+export function renameWorld(name: string) {
+  const next = name.trim();
+  if (next) updateWorld((d) => (d.name === next ? d : { ...d, name: next }));
+}
+
 // ---------------------------------------------------------------- saving
 
 // Changes save by themselves half a second after the last edit.
