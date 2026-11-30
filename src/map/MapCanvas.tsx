@@ -912,11 +912,13 @@ export function MapCanvas(props: Props) {
   }
 
   // What the tool works on, outlined under the cursor (Caleb): whole polygons where it paints or
-  // places on polygons (a brush: every polygon in its circle), the polygon edge under the cursor
-  // where it draws along borders (rivers, cliffs), nothing where it works on things (text,
-  // decorations, nodes, freehand roads, selecting, erasing).
+  // places on polygons (a brush, the erase brushes included: every polygon it reaches, with no
+  // circle, as Nortantis), the polygon edge under the cursor where it draws along borders (rivers,
+  // cliffs), nothing where it works on things one at a time (text, decorations, nodes, freehand
+  // roads, selecting).
   const highlight: 'brush' | 'cell' | 'edge' | null = (() => {
     if (tool === 'hand' || space) return null;
+    if (erasing) return 'brush';
     if (iconMode) return iconTool === 'place' ? (props.iconBrush ? 'brush' : 'cell') : null;
     if (riverMode) return riverTool === 'draw' || riverTool === 'route' ? 'edge' : null;
     if (cliffMode) return cliffTool === 'draw' ? 'edge' : null;
@@ -929,7 +931,7 @@ export function MapCanvas(props: Props) {
   // A brush: the polygons it works on, their outer edge strong and the edges between them light.
   const hoverBrush = useMemo(() => {
     if (highlight !== 'brush' || !hoverPoint) return null;
-    const cells = new Set(iconMode ? iconCellsUnder(hoverPoint.x, hoverPoint.y) : cellsUnder(hoverPoint.x, hoverPoint.y, brush.radius));
+    const cells = new Set(iconBrushing ? iconCellsUnder(hoverPoint.x, hoverPoint.y) : cellsUnder(hoverPoint.x, hoverPoint.y, brush.radius));
     const line = (e: number) => {
       const q = noisy.get(e);
       let d = '';
@@ -1050,7 +1052,7 @@ export function MapCanvas(props: Props) {
     ? [...shownIcons.filter((i) => i.entry).map((i) => [i.x, i.y] as [number, number]), ...shownTexts.filter((t) => t.entry).map(underText)].map(([x, y]) => ({ x: view.x + x * view.scale, y: view.y + y * view.scale }))
     : [];
   const panning = tool === 'hand' || space;
-  // The brush's circle: painting, the icon brush, and the erase brushes.
+  // A brush (painting, the icon brush, erasing) is shown by the polygons it works on, outlined, with no circle (Caleb, as Nortantis); the pointer is a crosshair.
   const showBrush = cursor && !panning && !error && (erasing || iconBrushing || (!iconMode && !riverMode && !cliffMode && !roadMode && !decoMode && !textMode && !nodeMode && tool === 'brush'));
   // The selected road (a dashed line along it), the stretch marked on it, and a freehand road being clicked out.
   const selectedRoadArt = roadMode && selectedRoad ? deriveRoads().find((d) => d.id === selectedRoad) : undefined;
@@ -1075,7 +1077,7 @@ export function MapCanvas(props: Props) {
       ref={box}
       className="relative h-full w-full touch-none overflow-hidden select-none"
       style={{
-        cursor: panning ? (drag.current?.kind === 'pan' ? 'grabbing' : 'grab') : showBrush ? 'none' : decoMode ? (decoTool === 'place' ? 'copy' : drag.current?.kind === 'deco' ? 'grabbing' : 'default') : roadMode ? (roadTool === 'select' ? 'default' : 'crosshair') : riverMode ? (riverTool === 'select' ? 'default' : 'crosshair') : cliffMode ? (cliffTool === 'select' ? 'default' : 'crosshair') : textMode ? (textTool === 'select' ? (drag.current?.kind === 'move-text' ? 'grabbing' : 'default') : 'text') : nodeMode ? (hoverItem ? 'pointer' : 'default') : iconMode ? (drag.current?.kind === 'icon' ? 'grabbing' : iconTool === 'select' ? 'default' : 'copy') : tool === 'fill' ? 'cell' : showBrush ? 'none' : 'crosshair',
+        cursor: panning ? (drag.current?.kind === 'pan' ? 'grabbing' : 'grab') : showBrush ? 'crosshair' : decoMode ? (decoTool === 'place' ? 'copy' : drag.current?.kind === 'deco' ? 'grabbing' : 'default') : roadMode ? (roadTool === 'select' ? 'default' : 'crosshair') : riverMode ? (riverTool === 'select' ? 'default' : 'crosshair') : cliffMode ? (cliffTool === 'select' ? 'default' : 'crosshair') : textMode ? (textTool === 'select' ? (drag.current?.kind === 'move-text' ? 'grabbing' : 'default') : 'text') : nodeMode ? (hoverItem ? 'pointer' : 'default') : iconMode ? (drag.current?.kind === 'icon' ? 'grabbing' : iconTool === 'select' ? 'default' : 'copy') : tool === 'fill' ? 'cell' : 'crosshair',
       }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -1145,17 +1147,6 @@ export function MapCanvas(props: Props) {
           />
         )}
       </svg>
-      {showBrush && (
-        <div
-          className="pointer-events-none absolute rounded-full border-2 border-accent shadow-[0_0_0_1px_rgba(250,238,218,0.9)]"
-          style={{
-            left: cursor.x - brush.radius * view.scale,
-            top: cursor.y - brush.radius * view.scale,
-            width: Math.max(4, brush.radius * 2 * view.scale),
-            height: Math.max(4, brush.radius * 2 * view.scale),
-          }}
-        />
-      )}
       {error && (
         <div className="absolute inset-0 flex items-center justify-center p-6">
           <p className="flex max-w-md items-start gap-2 rounded-xl border border-warn/35 bg-surface p-4 text-sm text-warn shadow-pop">
