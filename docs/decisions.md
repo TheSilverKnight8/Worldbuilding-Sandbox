@@ -773,6 +773,15 @@ Caleb asked for the diplomacy web and the timeline to be in the atlas style too.
 | The line | Ages as bands with a thin inner rule and names in small capitals; the line a double rule; dates in Garamond; events as ink dots and bars, founding dates as brown diamonds and in italic; the selected one in red-brown. Fit leaves room at the right for the last names. |
 | The list | A ledger: dates in brown, names in Garamond; each age a section under a double rule, its name in small capitals, its dates and count on the right; the selected row washed red-brown with a mark at its left. |
 
+## The map toolbar fits (after renaming worlds)
+
+Measured in every mode and tool (25 in all): the toolbar fitted at 1,920 pixels wide, but overflowed in 5 at 1,680, 15 at 1,440 and all 25 at 1,280 (Elevation the worst, about 400 pixels too long at 1,440); the modes alone took 686 pixels. Caleb was shown two staged mock-ups, two rows (modes and Undo/Redo above the mode's tools) or the modes in a dropdown, and picked the dropdown.
+
+| Item | Choice |
+| --- | --- |
+| Modes | A **Mode** dropdown at the toolbar's left, in place of the eleven buttons; the toolbar stays one row at a fixed height, so the map never moves. |
+| Fitting | Also a little tighter: gaps between groups 12 pixels (were 16), the height field and the Size slider a little narrower. Every mode and tool now fits from 1,300 pixels wide (measured at 1,300, 1,366, 1,440 and 1,920); below that it still scrolls sideways. |
+
 ## Land at the map's edges, and renaming worlds (after the map editing feedback)
 
 Caleb asked for map generation to be able to let land reach the edges, like Nortantis, and for worlds to be renamed if they could not be (they could not). His answers:
@@ -812,7 +821,7 @@ How Nortantis's icon tool works was read from its source, for behavior only, not
 | Erase | **Erase** in Icons, Rivers, Cliffs, Roads, Text and Decorations: a brush (the Size slider shows) taking away what its mode draws. Icons: any icon whose ground point is under it, placed ones and the app's own (a biome's plants, waterfalls the app drew), which go into the hidden list as when taken over. Rivers, cliffs, roads (or maritime routes with Maritime picked): each one the brush touches, whole. Text and decorations: each one the brush touches. One stroke is one undo step. |
 | Water over icons | When a stroke or fill turns land into water, the icons placed by hand (or by the generator) standing on those polygons are taken away, as one step with the stroke: undo brings back the land and the icons, redo takes them again. While the stroke is under way they are not drawn. A biome's plants were already land-only. |
 | The highlight | Every polygon whose middle is in a brush's reach (and the one under its center), as painting picks them, the outer edge strong and the edges between them faint: painting, the icon brush, and (after Caleb asked for the red circle to go, leaving only the tile highlights, as Nortantis has) the erase brushes. No circle is drawn; the pointer is a crosshair. One polygon: Fill, a settlement or waterfall, roads on polygons. The polygon edge nearest the cursor, along its wiggle: Rivers (Draw, Route downhill) and Cliffs (Draw). Nothing: Text, Decorations, Nodes, freehand roads, every Select, and moving the map. |
-| Toolbar | The hints in the toolbar shorten first when it is crowded. The toolbar still scrolls sideways when it is longer than the window (as built in Stage 2): at 1,500 pixels wide it already did in most modes, and Undo and Redo can be out of view there (Ctrl+Z and Ctrl+Shift+Z still work); the Size and Density controls make Icons mode longer. Left as it is for Caleb to decide. |
+| Toolbar | The hints in the toolbar shorten first when it is crowded. The toolbar still scrolls sideways when it is longer than the window (as built in Stage 2): at 1,500 pixels wide it already did in most modes, and Undo and Redo can be out of view there (Ctrl+Z and Ctrl+Shift+Z still work); the Size and Density controls make Icons mode longer. Left as it is for Caleb to decide; he then picked a Mode dropdown (below). |
 
 ## Maritime routes and the Routes switch (after the map export)
 

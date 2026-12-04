@@ -39,6 +39,7 @@ All eleven stages of the spec's build order are built. Added after them, at Cale
 
 | Do | How |
 | --- | --- |
+| Change what you are working on (land, biomes, elevation, regions, rivers, cliffs, roads, icons, text, decorations, nodes) | The **Mode** dropdown at the toolbar's left |
 | Brush, fill, move the map | `B`, `F`, `H` (or hold `Space` and drag, or drag with the middle button) |
 | Swap land and water (and go back to painting land) | `X` |
 | Brush size | `[` and `]`, or the slider |

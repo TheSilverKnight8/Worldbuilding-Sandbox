@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { Flag, Hand, Layers, Maximize, PaintBucket, Paintbrush, Redo2, Route, Undo2 } from 'lucide-react';
-import { Input, Kbd, Segmented, cx } from '../components/ui';
+import { Input, Kbd, Segmented, Select, cx } from '../components/ui';
 import { addEntry, emitMap, getMap, getMapVersion, getState, mapEdited, regionSlotFor, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts } from '../lib/store';
 import { defaultDecorationSize } from '../lib/map/decorations';
 import { DecorationsPanel, type DecoSettings } from './DecorationsPanel';
@@ -37,6 +37,20 @@ import { RiversPanel } from './RiversPanel';
 
 type Mode = PaintMode | 'rivers' | 'cliffs' | 'roads' | 'icons' | 'text' | 'decorations' | 'nodes';
 /** Modes where clicks on the map draw, place or select instead of painting. */
+/** The map's modes, in the Mode dropdown (Caleb picked a dropdown so the toolbar fits in one row). */
+const MODES: { value: Mode; label: string }[] = [
+  { value: 'land', label: 'Land & water' },
+  { value: 'biome', label: 'Biomes' },
+  { value: 'elevation', label: 'Elevation' },
+  { value: 'region', label: 'Regions' },
+  { value: 'rivers', label: 'Rivers' },
+  { value: 'cliffs', label: 'Cliffs' },
+  { value: 'roads', label: 'Roads' },
+  { value: 'icons', label: 'Icons' },
+  { value: 'text', label: 'Text' },
+  { value: 'decorations', label: 'Decorations' },
+  { value: 'nodes', label: 'Nodes' },
+];
 const clicking = (m: Mode) => m === 'icons' || m === 'rivers' || m === 'cliffs' || m === 'roads' || m === 'text' || m === 'decorations' || m === 'nodes';
 
 const km = (n: number) => `${Math.round(n).toLocaleString()} km`;
@@ -763,7 +777,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
       Size
       <input
         type="range"
-        className="slider w-24"
+        className="slider w-20"
         min={0}
         max={100}
         value={sizeStep}
@@ -771,7 +785,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
         style={{ ['--fill' as string]: `${sizeStep}%` }}
         onChange={(e) => setSizeStep(Number(e.target.value))}
       />
-      <span className="w-16 font-mono text-xs text-ink">{kmShort(radius * 2 * kmPerUnit)}</span>
+      <span className="w-14 font-mono text-xs text-ink">{kmShort(radius * 2 * kmPerUnit)}</span>
     </label>
   );
 
@@ -780,25 +794,17 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Toolbar */}
         {/* One row at a fixed height, so the map never moves when the mode changes (it scrolls sideways if the window is too narrow). */}
-        <div className="scrollbar-thin flex h-12 shrink-0 items-center gap-4 overflow-x-auto overflow-y-hidden border-b border-line bg-surface px-3 whitespace-nowrap [&>*]:shrink-0">
-          <Segmented<Mode>
-            value={mode}
-            onChange={setMode}
-            size="sm"
-            options={[
-              { value: 'land', label: 'Land & water' },
-              { value: 'biome', label: 'Biomes' },
-              { value: 'elevation', label: 'Elevation' },
-              { value: 'region', label: 'Regions' },
-              { value: 'rivers', label: 'Rivers' },
-              { value: 'cliffs', label: 'Cliffs' },
-              { value: 'roads', label: 'Roads' },
-              { value: 'icons', label: 'Icons' },
-              { value: 'text', label: 'Text' },
-              { value: 'decorations', label: 'Decorations' },
-              { value: 'nodes', label: 'Nodes' },
-            ]}
-          />
+        <div className="scrollbar-thin flex h-12 shrink-0 items-center gap-3 overflow-x-auto overflow-y-hidden border-b border-line bg-surface px-3 whitespace-nowrap [&>*]:shrink-0">
+          <label className="flex items-center gap-1.5 text-sm text-muted">
+            Mode
+            <Select aria-label="Mode" value={mode} onChange={(e) => setMode(e.target.value as Mode)} className="h-9 text-sm font-medium text-ink" wrapperClassName="w-40">
+              {MODES.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </Select>
+          </label>
           {mode === 'land' && (
             <Segmented<'land' | 'water'>
               value={land ? 'land' : 'water'}
@@ -1355,7 +1361,7 @@ function MetersInput({ label, value, min, max, onChange }: { label: string; valu
           max={max}
           step={50}
           aria-label={label}
-          className="h-8 w-28 pr-7 font-mono text-sm"
+          className="h-8 w-24 pr-7 font-mono text-sm"
           onChange={(e) => {
             setText(e.target.value);
             const n = Number(e.target.value);
