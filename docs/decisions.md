@@ -826,6 +826,35 @@ Caleb picked tests in the repository, with a check on GitHub.
 | On GitHub | `.github/workflows/check.yml` runs the type check, the build and the tests on every push to a branch other than `main`; `deploy.yml` runs the same check first and publishes only if it passes. In CI a failed test is tried once more before it counts. |
 | Not tested | The look of the drawings (checked by eye and with the one-off pixel comparisons written down above); speed (this machine draws without a graphics card). |
 
+## Regional maps, city maps and building plans (asked after the zooming fixes; not built yet)
+
+Caleb's next ideas: two more sizes of map besides the world map, a regional map (a zoomed-in area of the world map, in more detail) and a city map (the layout of a city), and, within that, the layout of a single building. For later; asked now so the plan can be settled first. A world holds one map today (`map` in `src/lib/world/types.ts`), so these need a change to the agreed data shape and the save format, asked before it is made.
+
+| Question | Answer |
+| --- | --- |
+| A regional map, once made | Stands on its own (for simplicity): later changes to the world map do not reach it. |
+| Showing regional maps on the world map | No need: regional maps are a separate thing. |
+| Entries on both maps | One entry, with places on each map; a regional map can also have nodes of its own, where they are too fine for the world map. |
+| More detail on a regional map | Mountains and the rest more realistically sized, as the area is smaller, and more realistic detail; not new art. |
+| Regional maps of regional maps | No: one level is enough. |
+| "Specific buildings" | The layout of a single building, with a view for each level (floor). |
+| What a city map belongs to | Always a settlement entry; ruins too, if possible. |
+| A city map's surroundings | Its geography is taken from the map around it; the plants are not. |
+| Looks | Both looks (atlas and painterly), if possible. |
+| How many maps a world can hold | No limit, if possible: the largest workable size is to be found by testing. |
+| Inspiration for regional maps | FEGBA maps (the Game Boy Advance Fire Emblem map style), the mountains above all. A style reference only, as with the Nortantis art packs: drawn in code, never copied or traced. |
+| How FEGBA applies | Not pixel art: the same shape and scale, in both looks. Reference: the FE7 (The Blazing Blade) and FE8 (The Sacred Stones) chapter maps on the Fire Emblem Wiki, looked at, never copied or kept in the repository. What they show: each mountain is one mass covering its real ground, often a long range running at a slant, many map squares long beside towns and forts one square wide; a crest of several peaks; lit slopes to the left and shaded slopes to the right, in ribs running down from the crest; a ragged foot, with small single peaks and low rolling hills round it. FE8 adds: long ranges running side by side at the same slant, filling most of a map in mountain country, with the green valleys and passes between them; deeper shade; grey and pale lilac mountains in the cold north, cream ones elsewhere. |
+| Mountains on a regional map | Painted over polygons as areas (like biomes); the app draws each area as a range (crest, peaks, lit and shaded ribs, a ragged foot, small peaks round it). Made from the world map's mountains, at their real size, when a regional map is made. Caleb: "everything else will look alright". |
+| Hills on a regional map | Stay icons. |
+| Mountain colors on a regional map | On the painterly look, by the biome they stand in (as FE8's grey and lilac in the cold, cream elsewhere); on the atlas, in ink. |
+| Mountain size on a regional map | More or less the true size of the mountains, for the map's scale. |
+| What a building plan belongs to | A landmark entry. |
+| A building plan's levels | Floors, or common elevation planes, one shown at a time. |
+| Ruins and city maps | A settlement drawn as ruins is already a settlement, so it can have a city map; landmark entries typed Ruin need no exception. |
+| Where a city map's surroundings come from | The regional map when the settlement is placed on one, otherwise the world map (land and sea, rivers, high ground); the city map draws its own finer shapes. |
+| Build order | Regional maps, then city maps, then building plans, each with a checkpoint; the largest workable size tested along the way. The data shape and format change with the first of them, shown to Caleb before it is made; worlds made before are brought forward. |
+| Where they open | The Map view lists the world map and its regional maps; a settlement's page opens or makes its city map; a building plan opens from its landmark. |
+
 ## Zooming without the blip or the blank (after the automated tests)
 
 Caleb's feedback: "zooming in the screen blips then loads everything, and zooming out the screen outside the zoomed in part is blank then suddenly appears." While the wheel turns, the last drawing is moved and scaled; the map is drawn again 260 ms after it stops (his earlier choice: not between notches). Recorded frame by frame on a generated map:
