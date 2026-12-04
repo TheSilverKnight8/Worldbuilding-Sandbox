@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { generateMap, newWorld } from './helpers';
+import { generateMap, newWorld, saved } from './helpers';
 
 // Zooming (Caleb: "zooming in, the screen blips then loads everything; zooming out, the screen
 // outside the zoomed in part is blank then suddenly appears"). While the wheel turns, the last
@@ -47,6 +47,26 @@ test('the map drawn again after zooming is never shown moved and scaled a second
   const log = await drawings(page);
   expect(log.length).toBeGreaterThanOrEqual(2);
   // In the frame after each drawing, the canvas is shown as drawn.
+  for (const d of log) expect(d.stretched).toBe('');
+});
+
+test('the diplomacy web, drawn again after zooming, is never shown moved and scaled a second time', async ({ page }) => {
+  const id = await newWorld(page);
+  await generateMap(page);
+  await saved(page);
+  await page.goto(`/world/${id}/diplomacy`);
+  const web = page.getByTestId('diplomacy-web').locator('canvas');
+  // Drawn once (no longer the canvas's first size).
+  await expect.poll(() => web.evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(300);
+  await watchDrawings(page);
+  const box = (await web.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 3, box.y + box.height / 2);
+  for (let n = 0; n < 4; n++) await page.mouse.wheel(0, -120);
+  await page.waitForTimeout(900);
+  for (let n = 0; n < 6; n++) await page.mouse.wheel(0, 120);
+  await page.waitForTimeout(900);
+  const log = await drawings(page);
+  expect(log.length).toBeGreaterThanOrEqual(2);
   for (const d of log) expect(d.stretched).toBe('');
 });
 
