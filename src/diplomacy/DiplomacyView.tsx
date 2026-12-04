@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Link } from 'react-router';
 import { BookOpen, Maximize, Trash2, X } from 'lucide-react';
 import { confirmDialog } from '../components/dialogs';
@@ -185,7 +186,9 @@ export function DiplomacyView({ world }: { world: WorldDoc }) {
     renderer.current ??= new MapRenderer(canvas.current);
     const t = window.setTimeout(() => {
       renderer.current!.draw(view, scene, 'atlas');
-      setDrawn(view);
+      // The canvas stops being moved and scaled in the same moment it is drawn again, so no frame
+      // shows the new drawing moved and scaled a second time (Caleb: zooming "blipped", as on the map).
+      flushSync(() => setDrawn(view));
     }, drawn ? SETTLE_MS : 0);
     return () => window.clearTimeout(t);
   }, [scene, view, size]); // eslint-disable-line react-hooks/exhaustive-deps

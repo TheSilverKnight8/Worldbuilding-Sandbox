@@ -95,6 +95,8 @@ const FIELD_PER_UNIT = 2;
 const WARM_AFTER_MS = 400;
 /** The longest stretch of getting ready at a time, in milliseconds. */
 const WARM_SLICE_MS = 10;
+/** While zooming: the longest wait for idle time before a stretch of getting the icons ready is done anyway. */
+const PREPARE_WAIT_MS = 4;
 
 const looksKeyOf = (scene: Scene) => scene.looks.map((l) => (l ? l.color : '')).join(',');
 
@@ -249,11 +251,12 @@ export class MapRenderer {
   /**
    * Draws the whole visible map. `quick` leaves out the blurred shading and the
    * soft blending, for drawing while a brush stroke is under way. `pixels` draws at that size,
-   * a pixel to a unit of the view, instead of the canvas's size on screen (exporting the map).
+   * `dpr` pixels (1 if not given) to a unit of the view, instead of the canvas's size on screen
+   * (exporting the map, the picture of the whole map).
    */
-  draw(view: View, scene: Scene, style: MapStyle, quick = false, pixels?: { width: number; height: number }) {
+  draw(view: View, scene: Scene, style: MapStyle, quick = false, pixels?: { width: number; height: number; dpr?: number }) {
     this.whole = !!pixels;
-    const dpr = pixels ? 1 : window.devicePixelRatio || 1;
+    const dpr = pixels ? (pixels.dpr ?? 1) : window.devicePixelRatio || 1;
     const cw = pixels ? pixels.width : Math.max(1, Math.round(this.canvas.clientWidth * dpr));
     const ch = pixels ? pixels.height : Math.max(1, Math.round(this.canvas.clientHeight * dpr));
     for (const c of [this.canvas, this.layer])
@@ -522,18 +525,76 @@ export class MapRenderer {
       const steps: ((d: IdleDeadline) => boolean)[] = [];
       if (style === 'painterly') steps.push(this.warmField(scene));
       steps.push(this.warmIcons(view, scene, style));
-      this.warmSteps = steps;
-      const step = (idle: IdleDeadline) => {
-        this.warmIdle = 0;
-        // A short slice of the idle time, so a click or key press meanwhile is answered at once.
-        const ends = performance.now() + WARM_SLICE_MS;
-        const d = { timeRemaining: () => Math.min(idle.timeRemaining(), ends - performance.now()) } as IdleDeadline;
-        while (this.warmSteps.length && d.timeRemaining() > 0) if (this.warmSteps[0](d)) this.warmSteps.shift();
-        if (this.warmSteps.length) this.warmIdle = requestIdleCallback(step);
-      };
-      this.warmIdle = requestIdleCallback(step);
+      this.runSteps(steps);
     }, WARM_AFTER_MS);
   }
+
+  /**
+   * While zooming: makes the drawings of the icons in this view at the sizes it shows them, in
+   * look `style` (the look shown), in idle time from now on, so the drawing made once zooming
+   * stops has them all (Caleb: icons were drawn from another size first, then sharpened a moment
+   * later). Replaces what was being got ready.
+   */
+  prepare(view: View, scene: Scene, style: MapStyle) {
+    this.stopWarm();
+    this.runSteps([this.warmIcons(view, scene, style)], PREPARE_WAIT_MS);
+  }
+
+  /**
+   * Does `steps` in short slices of idle time, one after another. With `wait`, a slice is done
+   * after at most that long even when the browser offers no idle time: right after a turn of the
+   * wheel, Chrome was found to offer none for about 200 ms.
+   */
+  private runSteps(steps: ((d: IdleDeadline) => boolean)[], wait?: number) {
+    this.warmSteps = steps;
+    const ask = () => (this.warmIdle = requestIdleCallback(step, wait ? { timeout: wait } : undefined));
+    const step = (idle: IdleDeadline) => {
+      this.warmIdle = 0;
+      // A short slice of the idle time, so a click or key press meanwhile is answered at once.
+      const ends = performance.now() + WARM_SLICE_MS;
+      const d = { timeRemaining: () => Math.min(idle.didTimeout ? Infinity : idle.timeRemaining(), ends - performance.now()) } as IdleDeadline;
+      while (this.warmSteps.length && d.timeRemaining() > 0) if (this.warmSteps[0](d)) this.warmSteps.shift();
+      if (this.warmSteps.length) ask();
+    };
+    ask();
+  }
+
+  /**
+   * Draws the whole map on `target`, `scale` CSS pixels to a unit, at the screen's pixels: the
+   * picture kept behind the map and shown while it is zoomed out or moved, until it is drawn
+   * again (Caleb: zooming out showed nothing round the last drawing). Drawn as the screen would
+   * draw it at that zoom (the same icons left out as too small). It uses what this renderer keeps
+   * between drawings (the land colors, the heights); every icon's drawing is made first, as for a
+   * saved image. It has a layer for its icons of its own, so the screen's is not made another
+   * size and back each time.
+   */
+  drawWhole(target: HTMLCanvasElement, scene: Scene, style: MapStyle, scale: number) {
+    const g = scene.graph;
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.round(g.width * scale * dpr));
+    const height = Math.max(1, Math.round(g.height * scale * dpr));
+    const { canvas, ctx, layer, lctx } = this;
+    this.wholeLayer ??= document.createElement('canvas');
+    this.canvas = target;
+    this.ctx = target.getContext('2d')!;
+    this.layer = this.wholeLayer;
+    this.lctx = this.wholeLayer.getContext('2d')!;
+    this.behind = true;
+    try {
+      this.draw({ x: 0, y: 0, scale }, scene, style, false, { width, height, dpr });
+    } finally {
+      this.canvas = canvas;
+      this.ctx = ctx;
+      this.layer = layer;
+      this.lctx = lctx;
+      this.behind = false;
+    }
+  }
+
+  /** The icons' layer for drawing the whole map behind the screen's (made when first needed). */
+  private wholeLayer: HTMLCanvasElement | null = null;
+  /** True while drawing the picture of the whole map: its sprites count as used in the screen's last frame. */
+  private behind = false;
 
   /** Stops getting ready (a new view, or the map closed). */
   stopWarm() {
@@ -569,11 +630,13 @@ export class MapRenderer {
       if (gen !== this.fieldGen) return true;
       // A batch at a time, painted at once (not held back), until the slice is used up.
       const f = this.field.getContext('2d')!;
-      do {
+      // (A map of open water has no batches at all.)
+      while (i < batches.length) {
         const b = batches[i++];
         paintField(f, shapes, b.cells, () => b.color);
         flush(this.field);
-      } while (i < batches.length && d.timeRemaining() > 0);
+        if (d.timeRemaining() <= 0) break;
+      }
       if (i < batches.length) return false;
       this.fieldState = { graph: g, looksKey, land, biome };
       return true;
@@ -583,13 +646,17 @@ export class MapRenderer {
   /** The drawings of the icons in view, at the sizes this view shows them. */
   private warmIcons(view: View, scene: Scene, style: MapStyle) {
     const dpr = window.devicePixelRatio || 1;
-    const todo: { p: Placement; px: number }[] = [];
-    for (const p of scene.icons) {
-      const px = this.onScreen(p, view, dpr, 0);
-      if (px !== null) todo.push({ p, px });
-    }
+    // Listed in the first slice of idle time, not when asked (asked at every notch of the wheel).
+    let todo: { p: Placement; px: number }[] | null = null;
     let i = 0;
     return (d: IdleDeadline) => {
+      if (!todo) {
+        todo = [];
+        for (const p of scene.icons) {
+          const px = this.onScreen(p, view, dpr, 0);
+          if (px !== null) todo.push({ p, px });
+        }
+      }
       while (i < todo.length && d.timeRemaining() > 0) {
         const { p, px } = todo[i++];
         if (warmSprite(p.set, p.variant, style, px, placementLook(p)) === 'full') return true;
@@ -1131,7 +1198,7 @@ export class MapRenderer {
     // While a brush stroke is under way, icons under 8 pixels wide are left out (they come back when it ends), so painting stays quick.
     const smallest = quick ? 8 : 0;
     if (!scene.icons.length && !scene.cliffs.length && !scene.roads?.length) return;
-    beginIconFrame(this.whole ? Infinity : undefined);
+    beginIconFrame(this.whole ? Infinity : undefined, this.behind);
     const ctx = this.lctx;
     const cw = this.canvas.width;
     const ch = this.canvas.height;

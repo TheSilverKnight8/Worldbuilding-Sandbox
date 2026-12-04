@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { flushSync } from 'react-dom';
 import { AlertTriangle } from 'lucide-react';
 import { getMap, onMapChange } from '../lib/store';
 import type { SlotLook } from '../lib/map/biomes';
@@ -165,6 +166,9 @@ const MAX_SCALE = 60;
 const SETTLE_MS = 110;
 /** After zooming, a little longer: a wheel's notches come further apart than a drag's moves, and the map should not be drawn again between them (Caleb). */
 const ZOOM_SETTLE_MS = 260;
+/** How long drawing must have paused before the picture of the whole map is drawn again: after a change to all of it, and after edits only. */
+const WHOLE_AFTER_MS = 400;
+const WHOLE_AFTER_EDITS_MS = 2000;
 
 /** A seed for the little wander of a river routed from (x, y), so routing the same spot twice comes out the same. */
 
@@ -182,6 +186,24 @@ export function MapCanvas(props: Props) {
   viewRef.current = view;
   /** The view the canvas was last drawn at. Until the next full drawing, the canvas is moved and scaled to match the current view. */
   const [drawn, setDrawn] = useState<View | null>(null);
+  /**
+   * A picture of the whole map, kept behind the canvas and shown while the canvas is moved and
+   * scaled, so zooming out or moving the map shows the map round the last drawing, not nothing
+   * (Caleb). Drawn again in idle time when what it shows has changed.
+   */
+  const backdrop = useRef<HTMLCanvasElement>(null);
+  /** The picture's scale (CSS pixels to a map unit) and look. */
+  const [whole, setWhole] = useState<{ scale: number; style: MapStyle } | null>(null);
+  /**
+   * What the picture was drawn from, to tell whether it still shows the map as it is: what
+   * changes all of it (the look, the biome colors, the overlays shown, the window's size), and
+   * what changes only where the map is edited.
+   */
+  const wholeFrom = useRef<{ all: unknown[]; edits: unknown[] } | null>(null);
+  /** The picture's next drawing, waiting for drawing to pause. */
+  const wholeWait = useRef({ timer: 0, idle: 0 });
+  /** Counts changes to the map's land, biomes, elevation and regions (made in place, so not seen in the scene). */
+  const mapTick = useRef(0);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   /** The map point under the cursor (for the highlight of what the tool works on). */
   const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
@@ -338,6 +360,75 @@ export function MapCanvas(props: Props) {
     return { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads(), regions: deriveRegions(), decorations: { list: l.decos, kmPerUnit: l.kmPerUnit } };
   }, [noisy, buildIcons, derive, deriveRoads, deriveRegions]);
 
+  /** What the picture of the whole map would be drawn from now (see `wholeFrom`). */
+  const wholeKeys = useCallback(
+    (scene: Scene, style: MapStyle, el: HTMLElement) => ({
+      all: [style, scene.graph, scene.looks, scene.overlay, live.current.regionLayers, el.clientWidth, el.clientHeight, window.devicePixelRatio],
+      edits: [mapTick.current, scene.coast, scene.icons, scene.heights, scene.rivers, scene.cliffs, scene.texts, scene.roads, scene.decorations?.list, scene.decorations?.kmPerUnit, ...(scene.regions ?? [])],
+    }),
+    [],
+  );
+
+  /** Draws the picture of the whole map kept behind the canvas. */
+  const drawWhole = useCallback(
+    (scene: Scene, style: MapStyle) => {
+      const r = renderer.current;
+      const c = backdrop.current;
+      const el = box.current;
+      if (!r || !c || !el || !el.clientWidth || !el.clientHeight) return;
+      const g = scene.graph;
+      // The whole map fitted to the window, at the screen's pixels (no more than 4,096 a side).
+      const dpr = window.devicePixelRatio || 1;
+      const scale = Math.min(el.clientWidth / g.width, el.clientHeight / g.height, 4096 / dpr / g.width, 4096 / dpr / g.height);
+      r.drawWhole(c, scene, style, scale);
+      wholeFrom.current = wholeKeys(scene, style, el);
+      setWhole({ scale, style });
+    },
+    [wholeKeys],
+  );
+
+  const stopWhole = useCallback(() => {
+    window.clearTimeout(wholeWait.current.timer);
+    if (wholeWait.current.idle) cancelIdleCallback(wholeWait.current.idle);
+    wholeWait.current = { timer: 0, idle: 0 };
+  }, []);
+
+  /**
+   * After a full drawing: when the map may now differ from the picture of the whole map, the
+   * picture is drawn again in idle time once drawing has paused. Soon when all of it changed (the
+   * look, say); after a longer pause when the map was edited, so it is not drawn again between
+   * strokes (edits can reach beyond the screen: a fill, a river routed downhill, an undo).
+   * Copying the part on the screen into the picture was tried and left out: the paper's texture,
+   * drawn far out, does not match a closer drawing made smaller, and the copied parts showed.
+   */
+  const keepWhole = useCallback(
+    (scene: Scene, style: MapStyle) => {
+      stopWhole();
+      const el = box.current;
+      if (!el) return;
+      const keys = wholeKeys(scene, style, el);
+      const w = wholeFrom.current;
+      const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+      const allSame = !!w && same(w.all, keys.all);
+      if (allSame && same(w.edits, keys.edits)) return;
+      wholeWait.current.timer = window.setTimeout(
+        () => {
+          wholeWait.current.timer = 0;
+          // In idle time, or after another second at most (Chrome sometimes offers none for a long while).
+          wholeWait.current.idle = requestIdleCallback(
+            () => {
+              wholeWait.current.idle = 0;
+              drawWhole(scene, style);
+            },
+            { timeout: 1000 },
+          );
+        },
+        allSame ? WHOLE_AFTER_EDITS_MS : WHOLE_AFTER_MS,
+      );
+    },
+    [wholeKeys, drawWhole, stopWhole],
+  );
+
   const draw = useCallback(() => {
     const r = renderer.current;
     if (!r) return;
@@ -346,11 +437,19 @@ export function MapCanvas(props: Props) {
     const v = viewRef.current;
     const style = live.current.style;
     r.draw(v, scene, style, painting.current);
-    // The look not shown is got ready in idle time once drawing pauses, so switching looks is quick (not during a stroke).
-    if (painting.current) r.stopWarm();
-    else r.warm(v, scene, style === 'atlas' ? 'painterly' : 'atlas');
-    setDrawn(v);
-  }, [currentScene]);
+    // Not during a stroke: the picture of the whole map behind the canvas is kept up to date, and
+    // the look not shown is got ready in idle time once drawing pauses, so switching looks is quick.
+    if (painting.current) {
+      r.stopWarm();
+      stopWhole();
+    } else {
+      keepWhole(scene, style);
+      r.warm(v, scene, style === 'atlas' ? 'painterly' : 'atlas');
+    }
+    // The canvas stops being moved and scaled in the same moment as it is drawn again: otherwise the
+    // new drawing could be shown for a frame moved and scaled a second time (Caleb: zooming "blipped").
+    flushSync(() => setDrawn(v));
+  }, [currentScene, keepWhole, stopWhole]);
 
   /** Draws on the next animation frame (painting). */
   const drawSoon = useCallback(() => {
@@ -381,6 +480,7 @@ export function MapCanvas(props: Props) {
       setError((e as Error).message);
     }
     const off = onMapChange((change) => {
+      mapTick.current++;
       if (change === 'land' || change === 'all') {
         coastStale.current = true;
         landTick.current++;
@@ -398,9 +498,16 @@ export function MapCanvas(props: Props) {
       frame.current = 0;
       window.clearTimeout(settle.current);
       renderer.current?.stopWarm();
+      stopWhole();
       renderer.current = null;
     };
-  }, [painter, drawSoon]);
+  }, [painter, drawSoon, stopWhole]);
+
+  // Another map: the picture of the whole map is of the old one, so it is not shown until drawn again.
+  useEffect(() => {
+    wholeFrom.current = null;
+    setWhole(null);
+  }, [graph]);
 
   // A new graph or seed means new coastline wiggles and icon spots.
   useEffect(() => {
@@ -445,8 +552,14 @@ export function MapCanvas(props: Props) {
   useEffect(() => {
     const zoomed = view.scale !== lastScale.current;
     lastScale.current = view.scale;
+    // While zooming, the icons' drawings at the sizes this view shows them are made meanwhile in
+    // idle time, so the drawing made once it stops is sharp at once (Caleb).
+    if (zoomed && renderer.current && !painting.current) {
+      const scene = currentScene();
+      if (scene) renderer.current.prepare(view, scene, live.current.style);
+    }
     drawSettled(zoomed ? ZOOM_SETTLE_MS : SETTLE_MS);
-  }, [view, drawSettled]);
+  }, [view, drawSettled, currentScene]);
 
   const fit = useCallback(() => {
     const el = box.current;
@@ -925,6 +1038,8 @@ export function MapCanvas(props: Props) {
     const k = view.scale / drawn.scale;
     transform = `translate(${view.x - k * drawn.x}px, ${view.y - k * drawn.y}px) scale(${k})`;
   }
+  // Meanwhile, the picture of the whole map behind it shows round it (in the same look).
+  const showWhole = !!transform && !!whole && whole.style === style;
 
   // What the tool works on, outlined under the cursor (Caleb): whole polygons where it paints or
   // places on polygons (a brush, the erase brushes included: every polygon it reaches, with no
@@ -1107,6 +1222,18 @@ export function MapCanvas(props: Props) {
       }}
       onContextMenu={(e) => e.preventDefault()}
     >
+      <canvas
+        ref={backdrop}
+        className="pointer-events-none absolute top-0 left-0 origin-top-left"
+        data-testid="map-backdrop"
+        data-look={whole?.style}
+        style={{
+          width: whole ? graph.width * whole.scale : 0,
+          height: whole ? graph.height * whole.scale : 0,
+          transform: whole ? `translate(${view.x}px, ${view.y}px) scale(${view.scale / whole.scale})` : undefined,
+          visibility: showWhole ? 'visible' : 'hidden',
+        }}
+      />
       <canvas ref={canvas} className="pointer-events-none absolute inset-0 h-full w-full origin-top-left" style={{ transform }} />
       <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" aria-hidden>
         {hoverOutline && <polygon points={hoverOutline} fill="none" stroke="#fc3f3f" strokeWidth={1.6} strokeLinejoin="round" data-testid="hover-cell" />}
