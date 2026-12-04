@@ -55,7 +55,7 @@ test('the diplomacy web, drawn again after zooming, is never shown moved and sca
   await generateMap(page);
   await saved(page);
   await page.goto(`/world/${id}/diplomacy`);
-  const web = page.getByTestId('diplomacy-web').locator('canvas');
+  const web = page.getByTestId('diplomacy-web').locator('canvas.inset-0');
   // Drawn once (no longer the canvas's first size).
   await expect.poll(() => web.evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(300);
   await watchDrawings(page);
@@ -96,4 +96,31 @@ test('zooming out shows the whole map round the last drawing, in the look shown,
   // After switching looks, it is drawn again in the new look.
   await page.getByRole('radio', { name: 'Painterly' }).click();
   await expect(backdrop).toHaveAttribute('data-look', 'painterly');
+});
+
+test('zooming out the diplomacy web shows the whole map round the last drawing, until it is drawn again', async ({ page }) => {
+  const id = await newWorld(page);
+  await generateMap(page);
+  await saved(page);
+  await page.goto(`/world/${id}/diplomacy`);
+  const backdrop = page.getByTestId('web-backdrop');
+  // Drawn once the web has opened (its middle is not see-through), and hidden.
+  await expect
+    .poll(() => backdrop.evaluate((c: HTMLCanvasElement) => (c.width > 1 ? c.getContext('2d')!.getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] : 0)))
+    .toBe(255);
+  await expect(backdrop).toHaveCSS('visibility', 'hidden');
+
+  const box = (await page.getByTestId('diplomacy-web').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 3, box.y + box.height / 2);
+  for (let n = 0; n < 6; n++) await page.mouse.wheel(0, -120);
+  await page.waitForTimeout(900);
+  // While the wheel turns, the picture shows behind the last drawing.
+  const seen: string[] = [];
+  for (let n = 0; n < 6; n++) {
+    await page.mouse.wheel(0, 120);
+    seen.push(await backdrop.evaluate((c) => getComputedStyle(c).visibility));
+  }
+  expect(seen).toContain('visible');
+  // Once the web is drawn again, it is hidden.
+  await expect(backdrop).toHaveCSS('visibility', 'hidden');
 });
