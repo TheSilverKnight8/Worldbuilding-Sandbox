@@ -8,7 +8,7 @@ import { fbm, gradientNoise } from './generate';
 import { DEFAULT_CELLS, across, cellAt, cellsNear, generateGraph, mapUnitsFor, type Graph } from './graph';
 import { NoisyEdges } from './noisy';
 import { riverShapes, snapLine } from './rivers';
-import { ELEVATION_MAX, KINDS, computeHeights, footOffset } from './terrain';
+import { ELEVATION_MAX, KINDS, footOffset, iconCell } from './terrain';
 
 // A regional map (format 14, Caleb): a box of the world map made again on finer polygons, with
 // finer detail made up where the world map has none. It is made once, when Caleb keeps it, and
@@ -16,10 +16,10 @@ import { ELEVATION_MAX, KINDS, computeHeights, footOffset } from './terrain';
 //
 // What comes over (the plan Caleb agreed): land and coast, lakes, biomes, regions and elevation,
 // read through the world map's shapes as drawn (its wiggly edges), with a finer wiggle of their
-// own; the world's mountains as mountain areas, about their real size; hills, volcanoes,
-// plateaus, waterfalls and settlements as icons, with their entry links; rivers, cliffs, roads
-// and maritime routes, fitted to the new polygons. Text and decorations do not come over, and
-// plants come from the biomes.
+// own; mountains, hills, volcanoes and plateaus as the world map's own icons blown up to their
+// true size (Caleb); waterfalls and settlements as icons; all with their entry links; rivers,
+// cliffs, roads and maritime routes, fitted to the new polygons. Text and decorations do not come
+// over, and plants come from the biomes.
 
 /** A box on the world map, in its map units. */
 export interface RegionBox {
@@ -66,8 +66,6 @@ export interface RegionalMade {
   biome: Uint8Array;
   elevation: Int16Array;
   regions: Record<RegionLayer, Uint16Array>;
-  /** The mountain areas: 1 where a polygon is mountains. */
-  mountains: Uint8Array;
   icons: PlacedIcon[];
   rivers: River[];
   cliffs: Cliff[];
@@ -77,9 +75,6 @@ export interface RegionalMade {
 /** How far the finer detail moves borders, and how wide its wiggles are, in the regional map's polygon spacings. */
 const WIGGLE_REACH = 1.8;
 const WIGGLE_SPAN = 7;
-/** A mountain icon's foot on the ground, as a share of its width: half as wide as the drawing, and its depth. */
-const FOOT_HALF_WIDTH = 0.5;
-const FOOT_HALF_DEPTH = 0.32;
 /** How much wider rivers are drawn on a regional map than on the world map, at most (they grow with the zoom's square root). */
 const RIVER_WIDEN_MAX = 3;
 
@@ -109,15 +104,11 @@ export function makeRegional(world: RegionSource, box: RegionBox, seed: number):
   const nx = gradientNoise(mixSeed(seed, 11));
   const ny = gradientNoise(mixSeed(seed, 12));
   const nh = gradientNoise(mixSeed(seed, 13));
-  const mx = gradientNoise(mixSeed(seed, 14));
-  const my = gradientNoise(mixSeed(seed, 15));
   const f = 1 / (sp * WIGGLE_SPAN);
   const reach = sp * WIGGLE_REACH * 2;
 
-  // The world's ground as its mountains leave it (hills, volcanoes, plateaus and cliffs come over
-  // as themselves and shape the regional map's ground there as they do on the world map).
-  const worldMountains = wm.icons.filter((i) => i.kind === 'mountain');
-  const wHeights = computeHeights(wg, wd.land, wd.elevation, worldMountains);
+  // The world's painted ground (its terrain icons and cliffs come over as themselves and raise
+  // the regional map's ground as they do the world map's).
   const wsp = wg.spacing;
   const sigma2 = (wsp * 0.55) ** 2;
   const heightAt = (x: number, y: number) => {
@@ -128,25 +119,16 @@ export function makeRegional(world: RegionSource, box: RegionBox, seed: number):
       const dy = wg.centers[c * 2 + 1] - y;
       const w = Math.exp(-(dx * dx + dy * dy) / sigma2);
       sw += w;
-      sh += w * (wd.land[c] ? wHeights[c] : 0);
+      sh += w * (wd.land[c] ? wd.elevation[c] : 0);
     });
     if (sw > 1e-9) return sh / sw;
     const c = cellAt(wg, x, y);
-    return c >= 0 && wd.land[c] ? wHeights[c] : 0;
+    return c >= 0 && wd.land[c] ? wd.elevation[c] : 0;
   };
-
-  // Each mountain's foot, in regional units (only those reaching into the box).
-  const feet = worldMountains
-    .map((i) => {
-      const [cx, cy] = toRegional(i.x, i.y - i.size * 0.22);
-      return { cx, cy, rx: i.size * FOOT_HALF_WIDTH * z, ry: i.size * FOOT_HALF_DEPTH * z };
-    })
-    .filter((m) => m.cx + m.rx > -reach && m.cx - m.rx < W + reach && m.cy + m.ry > -reach && m.cy - m.ry < H + reach);
 
   const land = new Uint8Array(N);
   const biome = new Uint8Array(N);
   const elevation = new Int16Array(N);
-  const mountains = new Uint8Array(N);
   const regions = {} as Record<RegionLayer, Uint16Array>;
   for (const l of REGION_LAYERS) regions[l] = new Uint16Array(N);
   for (let c = 0; c < N; c++) {
@@ -164,17 +146,6 @@ export function makeRegional(world: RegionSource, box: RegionBox, seed: number):
     // Finer rises and dips, more in high ground than on plains.
     const rough = fbm(nh, x * f * 1.6, y * f * 1.6, 4) * (30 + h * 0.12);
     elevation[c] = Math.round(Math.max(0, Math.min(ELEVATION_MAX, h + rough)));
-    // Mountain areas: within a world mountain's foot, read with a wiggle of their own so the foot is ragged.
-    const ux = x + reach * 0.8 * fbm(mx, x * f * 1.3, y * f * 1.3, 3);
-    const uy = y + reach * 0.8 * fbm(my, x * f * 1.3, y * f * 1.3, 3);
-    for (const m of feet) {
-      const dx = (ux - m.cx) / m.rx;
-      const dy = (uy - m.cy) / m.ry;
-      if (dx * dx + dy * dy <= 1) {
-        mountains[c] = 1;
-        break;
-      }
-    }
   }
 
   // Cliffs first, so rivers over them run down their faces.
@@ -222,18 +193,31 @@ export function makeRegional(world: RegionSource, box: RegionBox, seed: number):
     }
   }
 
-  // Icons: settlements, hills, volcanoes, plateaus and waterfalls, and any icon linked to an
-  // entry (a node), one per polygon in its middle, as when placed by hand. Mountains became areas.
+  // Icons. Mountains, hills, volcanoes and plateaus are the world map's own, blown up (Caleb):
+  // where they stand on the world map and as large, in km, however large that is beside the
+  // regional map. Settlements, waterfalls and any plant linked to an entry (a node) keep their
+  // size; settlements and waterfalls stand one per polygon in its middle, as when placed by hand.
+  // An icon comes over when the ground it stands on is in the box.
   const icons: PlacedIcon[] = [];
   const taken = new Set<number>();
+  const inBox = (i: PlacedIcon) => {
+    const [px, py] = toRegional(i.x, i.y - footOffset(i.kind, i.size, wsp));
+    return px >= 0 && py >= 0 && px <= W && py <= H;
+  };
+  for (const i of wm.icons) {
+    if (KINDS[i.kind].group !== 'terrain' || !inBox(i)) continue;
+    const [x, y] = toRegional(i.x, i.y);
+    const icon: PlacedIcon = { ...i, id: newId(), x, y, size: i.size * z };
+    icons.push(icon);
+    const c = iconCell(g, icon);
+    if (c >= 0) taken.add(c);
+  }
   for (const i of wm.icons) {
     const info = KINDS[i.kind];
-    if (i.kind === 'mountain') continue;
-    if (info.group === 'plants' && !i.entry) continue;
-    // Settlements keep their fixed size; the others keep their size beside the polygons.
+    if (info.group === 'terrain' || (info.group === 'plants' && !i.entry) || !inBox(i)) continue;
+    // Settlements keep their fixed size; waterfalls and plants keep their size beside the polygons.
     const size = info.group === 'settlements' ? i.size : (i.size / wsp) * sp;
     const [px, py] = toRegional(i.x, i.y - footOffset(i.kind, i.size, wsp));
-    if (px < 0 || py < 0 || px > W || py > H) continue;
     if (info.group === 'plants') {
       const [fx, fy] = toRegional(i.x, i.y);
       icons.push({ ...i, id: newId(), x: fx, y: fy, size });
@@ -260,7 +244,7 @@ export function makeRegional(world: RegionSource, box: RegionBox, seed: number):
     icons.push({ ...i, id: newId(), x: g.centers[c * 2], y: g.centers[c * 2 + 1] + footOffset(i.kind, size, sp), size });
   }
 
-  return { widthKm, heightKm, width: W, height: H, seed, graph: g, land, biome, elevation, regions, mountains, icons, rivers, cliffs, roads };
+  return { widthKm, heightKm, width: W, height: H, seed, graph: g, land, biome, elevation, regions, icons, rivers, cliffs, roads };
 }
 
 // ------------------------------------------------------------------ helpers

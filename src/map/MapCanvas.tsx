@@ -19,7 +19,6 @@ import { loadMapFonts, measureContext, textAt, textOutline } from '../lib/map/te
 import type { NodeTarget } from '../lib/map/nodes';
 import type { Cliff, Decoration, MapText, PlacedIcon, RegionLayer, River, Road } from '../lib/world/types';
 import { regionDrawing, type RegionDrawing } from '../lib/map/regions';
-import { rangeDrawing, type RangeDrawing } from '../lib/map/ranges';
 import { decorationAt, decorationBox } from '../lib/map/decorations';
 import { nearRoads, roadAt, roadDrawings, roadLineBetween, roadPosition, snapRoad, snapWaterRoute, type RoadDrawing } from '../lib/map/roads';
 
@@ -309,19 +308,6 @@ export function MapCanvas(props: Props) {
     });
   }, [graph, noisy]);
 
-  /** A regional map's mountain areas as drawn (ranges): made again when the areas or the land change. */
-  const rangeArt = useRef<{ tick: number; art: RangeDrawing | null } | null>(null);
-  const mountainTick = useRef(0);
-  const deriveMountains = useCallback(() => {
-    const map = getMap();
-    if (!map?.mountains) return null;
-    const hit = rangeArt.current;
-    if (hit && hit.tick === mountainTick.current) return hit.art;
-    const art = rangeDrawing(graph, noisy, map.land, map.mountains, seed);
-    rangeArt.current = { tick: mountainTick.current, art };
-    return art;
-  }, [graph, noisy, seed]);
-
   /** The waterfalls where rivers go over cliffs, the rivers as drawn (widening up to them) and the cliffs as drawn: made again when the rivers, cliffs or land change. */
   const derived = useRef<{ shapes: RiverShape[]; cliffs: Cliff[]; hidden: Set<string>; land: number; falls: AutoWaterfall[]; rivers: RiverShape[]; art: CliffDrawing[] } | null>(null);
   const landTick = useRef(0);
@@ -361,7 +347,7 @@ export function MapCanvas(props: Props) {
     // Icons on polygons the stroke under way has turned into water are not drawn (they are taken away when it ends).
     const drowned = painter.drowned();
     const keep = drowned.size ? (i: PlacedIcon) => !drowned.has(iconCell(graph, i)) : undefined;
-    let all = mapIcons(map.graph, map.land, map.biome, l.looks, seed, l.placed, l.hidden, l.shapes, l.cliffs, derive().falls, keep, deriveMountains()?.under);
+    let all = mapIcons(map.graph, map.land, map.biome, l.looks, seed, l.placed, l.hidden, l.shapes, l.cliffs, derive().falls, keep);
     // A biome's plants are kept off the roads.
     if (roadArt.length) {
       const near = nearRoads(roadArt, graph.spacing);
@@ -371,7 +357,7 @@ export function MapCanvas(props: Props) {
     iconsStale.current = false;
     builtFrom.current = { placed: l.placed, hidden: l.hidden, shapes: l.shapes, cliffs: l.cliffs, roads: roadArt };
     return all;
-  }, [seed, derive, deriveRoads, deriveMountains, graph, painter]);
+  }, [seed, derive, deriveRoads, graph, painter]);
 
   /** Everything drawn on the map now: what the canvas draws, and what an exported image shows. */
   const currentScene = useCallback((): Scene | null => {
@@ -386,14 +372,14 @@ export function MapCanvas(props: Props) {
       heights.current = computeHeights(map.graph, map.land, map.elevation, l.placed, l.cliffs);
       heightsStale.current = false;
     }
-    return { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads(), regions: deriveRegions(), decorations: { list: l.decos, kmPerUnit: l.kmPerUnit }, mountains: deriveMountains() };
-  }, [noisy, buildIcons, derive, deriveRoads, deriveRegions, deriveMountains]);
+    return { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads(), regions: deriveRegions(), decorations: { list: l.decos, kmPerUnit: l.kmPerUnit } };
+  }, [noisy, buildIcons, derive, deriveRoads, deriveRegions]);
 
   /** What the picture of the whole map would be drawn from now (see `wholeFrom`). */
   const wholeKeys = useCallback(
     (scene: Scene, style: MapStyle, el: HTMLElement) => ({
       all: [style, scene.graph, scene.looks, scene.overlay, live.current.regionLayers, el.clientWidth, el.clientHeight, window.devicePixelRatio],
-      edits: [mapTick.current, scene.coast, scene.icons, scene.heights, scene.rivers, scene.cliffs, scene.texts, scene.roads, scene.decorations?.list, scene.decorations?.kmPerUnit, scene.mountains, ...(scene.regions ?? [])],
+      edits: [mapTick.current, scene.coast, scene.icons, scene.heights, scene.rivers, scene.cliffs, scene.texts, scene.roads, scene.decorations?.list, scene.decorations?.kmPerUnit, ...(scene.regions ?? [])],
     }),
     [],
   );
@@ -515,9 +501,8 @@ export function MapCanvas(props: Props) {
         landTick.current++;
       }
       if (change === 'land' || change === 'all' || change === 'regions') regionTick.current++;
-      if (change === 'land' || change === 'all' || change === 'mountains') mountainTick.current++;
-      // Painting regions or mountain areas changes neither the heights (mountain areas: see the notes) nor, for regions, the plants.
-      if (change !== 'biome' && change !== 'regions' && change !== 'mountains') heightsStale.current = true;
+      // Painting regions changes neither the heights nor the plants.
+      if (change !== 'biome' && change !== 'regions') heightsStale.current = true;
       if (change !== 'regions') iconsStale.current = true;
       if (change === 'all') painter.clearHistory();
       drawSoon();

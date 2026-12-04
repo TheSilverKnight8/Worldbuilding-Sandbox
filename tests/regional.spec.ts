@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cells, collectErrors, generateMap, home, mapReady, newWorld, onScreen, openWorld, saved, setMode, type Win } from './helpers';
+import { cells, collectErrors, generateMap, home, mapReady, newWorld, onScreen, openWorld, saved, type Win } from './helpers';
 
 // Regional maps (format 14, Caleb): a world keeps its world map and the regional maps made from
 // it; the Map view lists them (over the map's top-left corner) to switch, rename and delete; an
@@ -39,7 +39,6 @@ async function copyAsRegional(page: Page, name: string) {
         biome: d.biome.slice(),
         elevation: d.elevation.slice(),
         regions: { nation: d.regions.nation.slice(), culture: d.regions.culture.slice(), faction: d.regions.faction.slice() },
-        mountains: new Uint8Array(d.graph.cellCount),
       },
     });
     if (!r.ok) throw new Error(r.reason);
@@ -68,7 +67,7 @@ test('worlds from before format 14 get no regional maps; stored regional maps ar
         records: {},
         map,
         regionalMaps: [
-          { id: 'r1', name: 'The north', createdAt: '2026-12-01T00:00:00.000Z', from: { x: 10, y: 20, width: 100, height: 75 }, map: { ...map, graphBlob: 'g2', landBlob: 'l2', mountainBlob: 'l2-mountains' } },
+          { id: 'r1', name: 'The north', createdAt: '2026-12-01T00:00:00.000Z', from: { x: 10, y: 20, width: 100, height: 75 }, map: { ...map, graphBlob: 'g2', landBlob: 'l2' } },
           // Not a regional map: left out, the rest kept.
           { name: 'No ID', from: { x: 0, y: 0, width: 1, height: 1 }, map },
         ],
@@ -78,12 +77,12 @@ test('worlds from before format 14 get no regional maps; stored regional maps ar
     return {
       current: F.FORMAT_VERSION,
       old: old.ok ? old.data.regionalMaps : old.reason,
-      kept: kept.ok ? kept.data.regionalMaps.map((r) => ({ id: r.id, name: r.name, from: r.from, mountainBlob: r.map.mountainBlob, rivers: r.map.rivers })) : kept.reason,
+      kept: kept.ok ? kept.data.regionalMaps.map((r) => ({ id: r.id, name: r.name, from: r.from, landBlob: r.map.landBlob, rivers: r.map.rivers })) : kept.reason,
     };
   });
   expect(out.current).toBe(14);
   expect(out.old).toEqual([]);
-  expect(out.kept).toEqual([{ id: 'r1', name: 'The north', from: { x: 10, y: 20, width: 100, height: 75 }, mountainBlob: 'l2-mountains', rivers: [] }]);
+  expect(out.kept).toEqual([{ id: 'r1', name: 'The north', from: { x: 10, y: 20, width: 100, height: 75 }, landBlob: 'l2', rivers: [] }]);
 });
 
 test('the map list switches between the world map and a regional map, renames and deletes it', async ({ page }) => {
@@ -140,7 +139,7 @@ test('the map list switches between the world map and a regional map, renames an
     const blobs = await (window as unknown as Win).__wb.db.listBlobs(w.id);
     const ids = new Set(blobs.map((b) => b.id));
     const r = w.regionalMaps[0].map;
-    return [r.graphBlob, r.landBlob, r.biomeBlob, r.elevationBlob, r.mountainBlob].filter((id) => id && ids.has(id));
+    return [r.graphBlob, r.landBlob, r.biomeBlob, r.elevationBlob].filter((id) => ids.has(id));
   }, world);
   expect(left).toEqual([]);
   expect(errors).toEqual([]);
@@ -217,7 +216,7 @@ test('a regional map is made from a box dragged on the world map, previewed, mad
   const errors = collectErrors(page);
   await newWorld(page);
   await generateMap(page);
-  // A settlement in the middle of the map, linked to an entry.
+  // A settlement in the middle of the map, linked to an entry, and a mountain beside it.
   const [spot] = await cells(page, 1, true);
   const entry = await page.evaluate(({ x, y }) => {
     const wb = (window as unknown as Win).__wb;
@@ -225,7 +224,12 @@ test('a regional map is made from a box dragged on the world map, previewed, mad
     if (!r.ok) throw new Error(r.reason);
     const s = wb.getState().open;
     if (s.kind !== 'ready') throw new Error('not open');
-    wb.setPlacedIcons([...s.world.map!.icons, { id: 'world-town', kind: 'town', x, y, size: 4, variant: 0, color: '#b5523b', entry: r.value }]);
+    const g = wb.getWorldMap()!.graph;
+    wb.setPlacedIcons([
+      ...s.world.map!.icons,
+      { id: 'world-town', kind: 'town', x, y, size: 4, variant: 0, color: '#b5523b', entry: r.value },
+      { id: 'world-peak', kind: 'mountain', x: x + g.width * 0.05, y: y + g.height * 0.03, size: g.spacing * 5.5, variant: 0 },
+    ]);
     return r.value;
   }, spot);
   const g = await page.evaluate(() => {
@@ -265,9 +269,35 @@ test('a regional map is made from a box dragged on the world map, previewed, mad
   expect(r.map.biomeSlots).toEqual(world.map!.biomeSlots);
   expect(r.map.texts).toEqual([]);
   expect(r.map.decorations).toEqual([]);
-  // Mountains became areas, not icons; the settlement came over with its entry link.
-  expect(r.map.icons.some((i) => i.kind === 'mountain')).toBe(false);
-  expect(r.map.icons.filter((i) => i.entry === entry).map((i) => i.kind)).toEqual(['town']);
+  // The settlement came over with its entry link, at its own size.
+  expect(r.map.icons.filter((i) => i.entry === entry).map((i) => [i.kind, i.size])).toEqual([['town', 4]]);
+  // Mountains, hills, volcanoes and plateaus came over blown up: where they stand on the world map, at their true size.
+  const terrain = await page.evaluate(
+    async ({ world, r }) => {
+      const T = await import('/src/lib/map/terrain.ts');
+      const wsp = (window as unknown as Win).__wb.getWorldMap()!.graph.spacing;
+      const z = r.map.width / r.from.width;
+      const key = (i: { kind: string; x: number; y: number; size: number }) => `${i.kind} ${i.x.toFixed(2)} ${i.y.toFixed(2)} ${i.size.toFixed(2)}`;
+      const isTerrain = (i: { kind: string }) => T.KINDS[i.kind as keyof typeof T.KINDS].group === 'terrain';
+      const expected = world.map!.icons
+        .filter(isTerrain)
+        .filter((i) => {
+          const gx = (i.x - r.from.x) * z;
+          const gy = (i.y - T.footOffset(i.kind, i.size, wsp) - r.from.y) * z;
+          return gx >= 0 && gy >= 0 && gx <= r.map.width && gy <= r.map.height;
+        })
+        .map((i) => ({ ...i, x: (i.x - r.from.x) * z, y: (i.y - r.from.y) * z, size: i.size * z }));
+      const peak = world.map!.icons.find((i) => i.id === 'world-peak')!;
+      return {
+        expected: expected.map(key).sort(),
+        got: r.map.icons.filter(isTerrain).map(key).sort(),
+        peak: key({ ...peak, x: (peak.x - r.from.x) * z, y: (peak.y - r.from.y) * z, size: peak.size * z }),
+      };
+    },
+    { world, r },
+  );
+  expect(terrain.got).toEqual(terrain.expected);
+  expect(terrain.got).toContain(terrain.peak);
   // About as much of it is land as of the box on the world map.
   const share = await page.evaluate((from) => {
     const wb = (window as unknown as Win).__wb;
@@ -282,10 +312,9 @@ test('a regional map is made from a box dragged on the world map, previewed, mad
       land += w.land[c];
     }
     const m = wb.getMap()!;
-    return { world: land / inBox, regional: m.land.reduce((n, v) => n + v, 0) / m.land.length, mountains: !!m.mountains };
+    return { world: land / inBox, regional: m.land.reduce((n, v) => n + v, 0) / m.land.length };
   }, r.from);
   expect(Math.abs(share.world - share.regional)).toBeLessThan(0.12);
-  expect(share.mountains).toBe(true);
 
   // The entry has a place on both maps.
   await page.goto(`/world/${world.id}/entries/${entry}`);
@@ -307,117 +336,7 @@ test('the same box and seed make the same regional map', async ({ page }) => {
     const a = wb.previewRegional(box, 99)!;
     const b = wb.previewRegional(box, 99)!;
     const eq = (p: ArrayLike<number>, q: ArrayLike<number>) => p.length === q.length && Array.from(p).every((v, i) => v === q[i]);
-    return eq(a.land, b.land) && eq(a.biome, b.biome) && eq(a.elevation, b.elevation) && eq(a.mountains, b.mountains) && a.rivers.length === b.rivers.length;
+    return eq(a.land, b.land) && eq(a.biome, b.biome) && eq(a.elevation, b.elevation) && a.icons.length === b.icons.length && a.rivers.length === b.rivers.length;
   });
   expect(same).toBe(true);
-});
-
-/** How many land polygons of the map shown are mountain areas. */
-const mountainCount = (page: Page) =>
-  page.evaluate(() => {
-    const m = (window as unknown as Win).__wb.getMap()!;
-    let n = 0;
-    for (let c = 0; c < m.land.length; c++) n += m.land[c] & (m.mountains?.[c] ?? 0);
-    return n;
-  });
-
-test('mountain areas are painted by hand on a regional map, drawn as ranges with no plants on them, undone and kept', async ({ page }) => {
-  const errors = collectErrors(page);
-  await newWorld(page);
-  await generateMap(page);
-  // The world map has no mountain areas (its mountains are icons): the mode is not offered there.
-  await expect(page.getByLabel('Mode', { exact: true }).locator('option', { hasText: 'Mountain areas' })).toHaveCount(0);
-  await page.evaluate(async () => {
-    const wb = (window as unknown as Win).__wb;
-    const g = wb.getWorldMap()!.graph;
-    const box = { x: g.width * 0.35, y: g.height * 0.35, width: g.width * 0.3, height: g.height * 0.25 };
-    const r = await wb.keepRegional(wb.previewRegional(box, 5)!, 'The pass', box);
-    if (!r.ok) throw new Error(r.reason);
-  });
-  await expect(page.getByTestId('map-shown')).toHaveText('The pass');
-  await mapReady(page);
-
-  // Land polygons that are not mountains, with no mountains next to them, spread out.
-  const spots = await page.evaluate(() => {
-    const m = (window as unknown as Win).__wb.getMap()!;
-    const g = m.graph;
-    const out: { c: number; x: number; y: number }[] = [];
-    for (let c = 0; c < g.cellCount; c++) {
-      const x = g.centers[c * 2];
-      const y = g.centers[c * 2 + 1];
-      if (!m.land[c] || m.mountains![c] || x < g.width * 0.1 || x > g.width * 0.9 || y < g.height * 0.1 || y > g.height * 0.9) continue;
-      let clear = true;
-      for (let k = g.cellEdgeStart[c]; k < g.cellEdgeStart[c + 1]; k++) {
-        const e = g.cellEdges[k];
-        const n = g.edges[e * 4 + 2] === c ? g.edges[e * 4 + 3] : g.edges[e * 4 + 2];
-        if (n < 0 || !m.land[n] || m.mountains![n]) clear = false;
-      }
-      if (clear && out.every((q) => Math.hypot(q.x - x, q.y - y) > g.spacing * 4)) out.push({ c, x, y });
-      if (out.length === 2) break;
-    }
-    return out;
-  });
-  expect(spots).toHaveLength(2);
-  const before = await mountainCount(page);
-
-  await setMode(page, 'Mountain areas');
-  await page.getByLabel('Brush size').fill('0');
-  const p = await onScreen(page, spots[0].x, spots[0].y);
-  const q = await onScreen(page, spots[1].x, spots[1].y);
-  // A click paints the polygon under it (and, at the smallest size, any whose middle is within half a polygon).
-  await page.mouse.click(p.x, p.y);
-  await expect.poll(() => page.evaluate((c) => (window as unknown as Win).__wb.getMap()!.mountains![c], spots[0].c)).toBe(1);
-  const clicked = await mountainCount(page);
-  expect(clicked - before).toBeGreaterThanOrEqual(1);
-  expect(clicked - before).toBeLessThanOrEqual(3);
-  await page.mouse.move(p.x, p.y);
-  await page.mouse.down();
-  await page.mouse.move(q.x, q.y, { steps: 12 });
-  await page.mouse.up();
-  await expect.poll(() => mountainCount(page)).toBeGreaterThan(clicked + 1);
-  const painted = await mountainCount(page);
-  await page.keyboard.press('Control+z');
-  await expect.poll(() => mountainCount(page)).toBe(clicked);
-  await page.keyboard.press('Control+y');
-  await expect.poll(() => mountainCount(page)).toBe(painted);
-
-  // No mountains, with the fill: the stroke's area goes, as one step.
-  await page.getByRole('radio', { name: 'No mountains' }).click();
-  await page.keyboard.press('f');
-  await page.mouse.click(q.x, q.y);
-  await expect.poll(() => mountainCount(page)).toBeLessThan(painted);
-  expect(await page.evaluate((c) => (window as unknown as Win).__wb.getMap()!.mountains![c], spots[1].c)).toBe(0);
-  await page.keyboard.press('Control+z');
-  await expect.poll(() => mountainCount(page)).toBe(painted);
-
-  // Drawn as ranges, with no biome plants on them.
-  const drawn = await page.evaluate(async () => {
-    const wb = (window as unknown as Win).__wb;
-    const S = await import('/src/lib/map/scene.ts');
-    const N = await import('/src/lib/map/noisy.ts');
-    const s = wb.getState().open;
-    if (s.kind !== 'ready') throw new Error('not open');
-    const info = wb.shownMapInfo(s.world)!;
-    const data = wb.getMap()!;
-    const scene = S.wholeScene(s.world, info, data, new N.NoisyEdges(data.graph, info.seed));
-    // A plant's own polygon is in its key ("p", the polygon, ".", which one).
-    const onMountains = scene.icons.filter((i) => i.auto?.startsWith('p') && data.mountains![Number(i.auto.slice(1).split('.')[0])]).length;
-    return { count: scene.mountains?.count ?? 0, cells: scene.mountains?.masses.reduce((n, m) => n + m.cells.length, 0) ?? 0, peaks: scene.mountains?.masses.reduce((n, m) => n + m.peaks.length, 0) ?? 0, onMountains };
-  });
-  expect(drawn.count).toBe(painted);
-  expect(drawn.cells).toBe(painted);
-  expect(drawn.peaks).toBeGreaterThan(0);
-  expect(drawn.onMountains).toBe(0);
-
-  // Kept.
-  await saved(page);
-  await page.reload();
-  await mapReady(page);
-  await expect(page.getByTestId('map-shown')).toHaveText('The pass');
-  expect(await mountainCount(page)).toBe(painted);
-  // Back on the world map, the mode is not offered again.
-  await setMode(page, 'Mountain areas');
-  await pickMap(page, 'World map');
-  await expect(page.getByLabel('Mode', { exact: true })).toHaveValue('land');
-  expect(errors).toEqual([]);
 });

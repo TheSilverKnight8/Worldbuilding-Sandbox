@@ -160,7 +160,6 @@ function readMap(v: unknown): MapInfo | null {
     roads: readRoads(m.roads, m.width, m.height),
     decorations: readDecorations(m.decorations),
     regions: readRegions(m.regions, String(m.landBlob)),
-    ...(isStr(m.mountainBlob) ? { mountainBlob: m.mountainBlob } : {}),
   };
 }
 
@@ -181,8 +180,7 @@ function readRegionalMaps(v: unknown): RegionalMap[] {
       name: isStr(r.name) && r.name.trim() ? r.name : 'Regional map',
       createdAt: isDate(r.createdAt) ? r.createdAt : now,
       from: { x: isNum(f.x) ? f.x : 0, y: isNum(f.y) ? f.y : 0, width: isPos(f.width) ? f.width : 0, height: isPos(f.height) ? f.height : 0 },
-      // A regional map always has mountain areas (a missing grid reads as none).
-      map: { ...map, mountainBlob: map.mountainBlob ?? `${map.landBlob}-mountains` },
+      map,
     });
   }
   return out;

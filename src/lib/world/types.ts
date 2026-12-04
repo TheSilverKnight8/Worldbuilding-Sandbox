@@ -111,11 +111,6 @@ export interface MapInfo {
   decorations: Decoration[];
   /** Region overlays (Stage 9), painted by hand on land: one for nations, one for cultures, one for factions. */
   regions: Record<RegionLayer, RegionOverlay>;
-  /**
-   * Regional maps only (format 14): blob ID of the mountain areas, one byte per cell (1 = mountain),
-   * painted by hand and drawn as ranges (Caleb, after the FE7 and FE8 maps). The world map has none.
-   */
-  mountainBlob?: string;
 }
 
 /**

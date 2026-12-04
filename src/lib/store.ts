@@ -405,15 +405,13 @@ export interface MapData {
   elevation: Int16Array;
   /** The region overlays (Stage 9): per layer, two bytes per cell, an index into MapInfo.regions[layer].slots (0 = none). Only land cells count. */
   regions: Record<RegionLayer, Uint16Array>;
-  /** Regional maps only (format 14): one byte per cell, 1 = mountain area. Only land cells count. */
-  mountains?: Uint8Array;
 }
 
 /** The maps loaded so far, by key (format 14): the world map always, once the world opens; a regional map once shown or read. */
 const loadedMaps = new Map<string, MapData>();
 /** Regional maps being loaded, so each is loaded once. */
 const loadingMaps = new Map<string, Promise<MapData | null>>();
-/** The maps whose land, biomes, elevation, regions or mountains changed since the last save. */
+/** The maps whose land, biomes, elevation or regions changed since the last save. */
 const dirtyLayers = new Set<string>();
 
 /** A map's grids, as blobs to store. */
@@ -425,12 +423,11 @@ function layerBlobs(worldId: string, info: MapInfo, data: MapData): WorldBlob[] 
     { worldId, id: info.elevationBlob, type, data: elevationToBlob(data.elevation) },
   ];
   for (const layer of REGION_LAYERS) out.push({ worldId, id: info.regions[layer].blob, type, data: regionToBlob(data.regions[layer]) });
-  if (info.mountainBlob && data.mountains) out.push({ worldId, id: info.mountainBlob, type, data: landToBlob(data.mountains) });
   return out;
 }
 
 /** 'land': cells changed land or water. 'biome': cells changed biome. 'elevation': the painted elevation changed. 'regions': cells changed region. 'all': a different map (opened, set up, closed) or a biome deleted. */
-export type MapChange = 'land' | 'biome' | 'elevation' | 'regions' | 'mountains' | 'all';
+export type MapChange = 'land' | 'biome' | 'elevation' | 'regions' | 'all';
 type MapListener = (change: MapChange) => void;
 const mapListeners = new Set<MapListener>();
 
@@ -584,20 +581,20 @@ export async function deleteRegionalMap(key: string) {
   updateWorld((d) => ({ ...d, regionalMaps: d.regionalMaps.filter((m) => m.id !== key) }));
   await flushSaves();
   const m = r.map;
-  const ids = [m.graphBlob, m.landBlob, m.biomeBlob, m.elevationBlob, ...REGION_LAYERS.map((l) => m.regions[l].blob), ...(m.mountainBlob ? [m.mountainBlob] : [])];
+  const ids = [m.graphBlob, m.landBlob, m.biomeBlob, m.elevationBlob, ...REGION_LAYERS.map((l) => m.regions[l].blob)];
   for (const id of ids) await deleteBlob(doc.id, id).catch(() => undefined);
   void refreshStorage();
 }
 
 /**
  * A regional map ready to keep (made from a box on the world map): its name, the box, its stored
- * description without the blob IDs (filled in here), and its data, mountain areas included.
+ * description without the blob IDs (filled in here), and its data.
  */
 export interface RegionalDraft {
   name: string;
   from: RegionalMap['from'];
-  map: Omit<MapInfo, 'cellCount' | 'graphBlob' | 'landBlob' | 'biomeBlob' | 'elevationBlob' | 'mountainBlob' | 'regions'> & { regionSlots: Record<RegionLayer, (string | null)[]> };
-  data: MapData & { mountains: Uint8Array };
+  map: Omit<MapInfo, 'cellCount' | 'graphBlob' | 'landBlob' | 'biomeBlob' | 'elevationBlob' | 'regions'> & { regionSlots: Record<RegionLayer, (string | null)[]> };
+  data: MapData;
 }
 
 /** Keeps a regional map in the open world (its polygons are written once, now; the rest saves with the world). Returns its key. */
@@ -618,7 +615,6 @@ export async function addRegionalMap(draft: RegionalDraft): Promise<Result<strin
     landBlob,
     biomeBlob: `${landBlob}-biomes`,
     elevationBlob: `${landBlob}-elevation`,
-    mountainBlob: `${landBlob}-mountains`,
     regions,
   };
   try {
@@ -684,7 +680,7 @@ export async function keepRegional(made: RegionalMade, name: string, box: Region
       decorations: [],
       regionSlots: { nation: [...m.regions.nation.slots], culture: [...m.regions.culture.slots], faction: [...m.regions.faction.slots] },
     },
-    data: { graph: made.graph, land: made.land, biome: made.biome, elevation: made.elevation, regions: made.regions, mountains: made.mountains },
+    data: { graph: made.graph, land: made.land, biome: made.biome, elevation: made.elevation, regions: made.regions },
   });
   if (!r.ok) return r;
   endRegional();
@@ -718,16 +714,7 @@ async function loadMap(worldId: string, m: MapInfo): Promise<{ data: MapData; re
     if (blob && !v) regionsDamaged = true;
     regions[layer] = v ?? new Uint16Array(n);
   }
-  // A regional map's mountain areas (a missing grid is none yet; one that cannot be read is reset).
-  let mountains: Uint8Array | undefined;
-  let mountainsDamaged = false;
-  if (m.mountainBlob) {
-    const blob = await getBlob(worldId, m.mountainBlob);
-    const v = blob ? await landFromBlob(blob.data, n) : null;
-    if (blob && !v) mountainsDamaged = true;
-    mountains = v ?? new Uint8Array(n);
-  }
-  return { data: { graph, land: landOk, biome: biome ?? new Uint8Array(n), elevation, regions, ...(mountains ? { mountains } : {}) }, reset: !land || !biome || elevationDamaged || regionsDamaged || mountainsDamaged };
+  return { data: { graph, land: landOk, biome: biome ?? new Uint8Array(n), elevation, regions }, reset: !land || !biome || elevationDamaged || regionsDamaged };
 }
 
 /** Limits for a map's size, in kilometers. */

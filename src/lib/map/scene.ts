@@ -4,7 +4,6 @@ import { cliffDrawings, cliffWaterfalls, riversAtFalls, underCliffs, type AutoWa
 import { buildCoast } from './coast';
 import type { NoisyEdges } from './noisy';
 import type { Scene } from './render';
-import { rangeDrawing } from './ranges';
 import { nearRoads, roadDrawings } from './roads';
 import { riverShapes } from './rivers';
 import { computeHeights } from './terrain';
@@ -43,13 +42,11 @@ function placedBackToFront(placed: PlacedIcon[]) {
  * by hand (those `keep` says to, when given). Used by the editor's map and by the preview of a
  * generated map. (The cliffs themselves are drawn before all of these.)
  */
-export function mapIcons(g: Graph, land: Uint8Array, biome: Uint8Array, looks: (SlotLook | null)[], seed: number, placed: PlacedIcon[], hidden: ReadonlySet<string>, shapes: RiverShape[], cliffs: Cliff[], falls: AutoWaterfall[], keep?: (p: PlacedIcon) => boolean, mountains?: Uint8Array): Placement[] {
+export function mapIcons(g: Graph, land: Uint8Array, biome: Uint8Array, looks: (SlotLook | null)[], seed: number, placed: PlacedIcon[], hidden: ReadonlySet<string>, shapes: RiverShape[], cliffs: Cliff[], falls: AutoWaterfall[], keep?: (p: PlacedIcon) => boolean): Placement[] {
   const keepOff = underTerrain(g, keep ? placed.filter(keep) : placed);
   const wet = underRivers(g, shapes);
   const faces = underCliffs(g, cliffs);
   for (let c = 0; c < keepOff.length; c++) keepOff[c] |= wet[c] | faces[c];
-  // A regional map's mountains, with no plants on them or on the land their peaks stand in front of.
-  if (mountains) for (let c = 0; c < keepOff.length; c++) keepOff[c] |= mountains[c];
   const auto: Placement[] = placeIcons(g, land, biome, looks, seed, keepOff, hidden);
   for (const w of falls) {
     if (w.sheet || hidden.has(w.key)) continue;
@@ -78,7 +75,7 @@ export function mapIcons(g: Graph, land: Uint8Array, biome: Uint8Array, looks: (
  * as the one under the diplomacy web): land, biomes, rivers and waterfalls, cliffs, roads and
  * icons; no text, decorations or overlays.
  */
-export function wholeScene(doc: WorldDoc, map: MapInfo, data: { graph: Graph; land: Uint8Array; biome: Uint8Array; elevation: Int16Array; mountains?: Uint8Array }, noisy: NoisyEdges): Scene {
+export function wholeScene(doc: WorldDoc, map: MapInfo, data: { graph: Graph; land: Uint8Array; biome: Uint8Array; elevation: Int16Array }, noisy: NoisyEdges): Scene {
   const g = data.graph;
   const hidden = new Set(map.hiddenAuto);
   const looks = slotLooks(doc, map);
@@ -86,8 +83,7 @@ export function wholeScene(doc: WorldDoc, map: MapInfo, data: { graph: Graph; la
   const falls = cliffWaterfalls(g, noisy, data.land, shapes, map.cliffs, hidden);
   const rivers = riversAtFalls(shapes, falls, g.spacing);
   const roads = roadDrawings(map.roads, g, noisy, data.land, map.icons.map(placedToPlacement), rivers, map.cliffs);
-  const mountains = data.mountains ? rangeDrawing(g, noisy, data.land, data.mountains, map.seed) : null;
-  let icons = mapIcons(g, data.land, data.biome, looks, map.seed, map.icons, hidden, shapes, map.cliffs, falls, undefined, mountains?.under);
+  let icons = mapIcons(g, data.land, data.biome, looks, map.seed, map.icons, hidden, shapes, map.cliffs, falls);
   if (roads.length) {
     const near = nearRoads(roads, g.spacing);
     icons = icons.filter((p) => !(p.auto?.startsWith('p') && near(p.x, p.y)));
@@ -105,6 +101,5 @@ export function wholeScene(doc: WorldDoc, map: MapInfo, data: { graph: Graph; la
     cliffs: cliffDrawings(map.cliffs, g, noisy, falls),
     roads,
     noisy,
-    mountains,
   };
 }

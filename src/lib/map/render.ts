@@ -6,7 +6,6 @@ import { beginIconFrame, flush, iconSprite, minPixels, placementLook, warmSprite
 import type { NoisyEdges } from './noisy';
 import type { RiverShape } from './rivers';
 import { HATCH_TIERS, type CliffDrawing } from './cliffs';
-import { RANGE_HATCH_TIERS, rangeColors, type RangeDrawing, type RangePeak } from './ranges';
 import { drawTexts } from './text';
 import type { RoadDrawing } from './roads';
 import { drawDecorations } from './decorations';
@@ -155,9 +154,6 @@ function paintField(f: CanvasRenderingContext2D, shapes: CellShapes, cells: Iter
   }
 }
 
-/** Mountains on the atlas: washes over the land's own paper and tint (the lower slopes, a peak's foot and its shaded face darker), and the hatching's ink. */
-const RANGE_ATLAS = { ground: 'rgba(96, 76, 46, 0.1)', shade: 'rgba(96, 76, 46, 0.3)', foot: 'rgba(110, 90, 58, 0.12)', hatch: 'rgba(59, 47, 34, 0.7)' };
-
 /** Everything the renderer needs to draw a map. */
 export interface Scene {
   graph: Graph;
@@ -174,8 +170,6 @@ export interface Scene {
   rivers: RiverShape[];
   /** The cliffs (along polygon borders), north first. */
   cliffs: CliffDrawing[];
-  /** Mountain areas drawn as ranges (regional maps, format 14). */
-  mountains?: RangeDrawing | null;
   /** Text on the map (Stage 8), drawn over everything else. */
   texts?: MapText[];
   /** Roads (Stage 8), as drawn. */
@@ -314,13 +308,6 @@ export class MapRenderer {
       ctx.save();
       ctx.clip(land, 'evenodd');
       this.drawRivers(ctx, view, dpr, scene, style);
-      ctx.restore();
-    }
-
-    if (scene.mountains?.count) {
-      ctx.save();
-      ctx.clip(rect);
-      this.drawRanges(ctx, view, dpr, scene, style);
       ctx.restore();
     }
 
@@ -1198,114 +1185,6 @@ export class MapRenderer {
     const y = view.y * dpr + p.y * s;
     if (x < -px * 1.3 || y < -px * 1.2 || x > this.canvas.width + px * 1.3 || y > this.canvas.height + px * 1.6) return null;
     return px;
-  }
-
-  /** The atlas's land (its paper, tinted as the land is), as one pattern: the inside of a mountain's faces. */
-  private landPattern: CanvasPattern | null = null;
-  private landPaper(ctx: CanvasRenderingContext2D) {
-    if (!this.landPattern) {
-      const tex = paperTexture();
-      const c = document.createElement('canvas');
-      c.width = tex.width;
-      c.height = tex.height;
-      const x = c.getContext('2d')!;
-      x.drawImage(tex, 0, 0);
-      x.globalCompositeOperation = 'multiply';
-      x.fillStyle = ATLAS.land;
-      x.fillRect(0, 0, c.width, c.height);
-      this.landPattern = ctx.createPattern(c, 'repeat');
-    }
-    if (!this.landPattern) return ATLAS.land;
-    this.landPattern.setTransform(new DOMMatrix().scaleSelf(PAPER_TILE_UNITS / PAPER_TILE_PIXELS));
-    return this.landPattern;
-  }
-
-  /**
-   * Mountain areas (regional maps; FE7 and FE8 were Caleb's inspiration), each one mountain:
-   * the area's ground (its lower slopes), then its peaks back to front, each with its foot, lit
-   * and shaded faces, hatching, creases, ridge and outline. On the atlas in the land's paper and
-   * ink; on the painterly map in rock mixed with the mountain's main biome color.
-   */
-  private drawRanges(ctx: CanvasRenderingContext2D, view: View, dpr: number, scene: Scene, style: MapStyle) {
-    const m = scene.mountains!;
-    const s = view.scale * dpr;
-    const x0 = -view.x / view.scale;
-    const y0 = -view.y / view.scale;
-    const x1 = x0 + this.canvas.width / s;
-    const y1 = y0 + this.canvas.height / s;
-    const out = (b: [number, number, number, number]) => b[2] < x0 || b[3] < y0 || b[0] > x1 || b[1] > y1;
-    const thin = 0.6 / s;
-    ctx.save();
-    ctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
-    if (scene.overlay) ctx.globalAlpha = OVERLAY.iconAlpha;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    const atlas = style === 'atlas';
-    for (const mass of m.masses) {
-      if (out(mass.box)) continue;
-      // The mountain's main biome colors it (painterly).
-      let c: ReturnType<typeof rangeColors> | null = null;
-      if (!atlas) {
-        const counts = new Map<number, number>();
-        let best = 0;
-        let most = -1;
-        for (const cell of mass.cells) {
-          const b = scene.biome[cell];
-          const n = (counts.get(b) ?? 0) + 1;
-          counts.set(b, n);
-          if (n > most) {
-            most = n;
-            best = b;
-          }
-        }
-        c = rangeColors(scene.looks[best]?.color ?? NO_BIOME_COLOR);
-      }
-      if (c) ctx.fillStyle = c.ground;
-      else ctx.fillStyle = this.landPaper(ctx);
-      ctx.fill(mass.ground, 'evenodd');
-      if (!c) {
-        ctx.fillStyle = RANGE_ATLAS.ground;
-        ctx.fill(mass.ground, 'evenodd');
-      }
-      for (const p of mass.peaks) if (!out(p.box)) this.drawPeak(ctx, p, m, s, thin, c);
-    }
-    ctx.restore();
-  }
-
-  /** A mountain's peak. */
-  private drawPeak(ctx: CanvasRenderingContext2D, p: RangePeak, m: RangeDrawing, s: number, thin: number, c: ReturnType<typeof rangeColors> | null) {
-    const px = p.w * s;
-    if (!c) {
-      ctx.fillStyle = this.landPaper(ctx);
-      ctx.fill(p.skirt);
-      ctx.fill(p.lit);
-      ctx.fill(p.shade);
-      ctx.fillStyle = RANGE_ATLAS.foot;
-      ctx.fill(p.skirt);
-      ctx.fillStyle = RANGE_ATLAS.shade;
-      ctx.fill(p.shade);
-    } else {
-      ctx.fillStyle = c.foot;
-      ctx.fill(p.skirt);
-      ctx.fillStyle = c.lit;
-      ctx.fill(p.lit);
-      ctx.fillStyle = c.shade;
-      ctx.fill(p.shade);
-    }
-    if (px < 1.5) return;
-    const tiers = Math.max(0, Math.min(RANGE_HATCH_TIERS, Math.floor((RANGE_HATCH_TIERS * p.gap * s) / 2.2)));
-    ctx.strokeStyle = c ? c.hatch : RANGE_ATLAS.hatch;
-    ctx.lineWidth = Math.max(m.lines.hatch, thin);
-    for (let t = 0; t < tiers; t++) ctx.stroke(p.hatch[t]);
-    ctx.strokeStyle = c ? c.ink : ATLAS.ink;
-    if (px >= 3) {
-      ctx.lineWidth = Math.max(m.lines.crease, thin);
-      ctx.stroke(p.creases);
-    }
-    ctx.lineWidth = Math.max(m.lines.ridge, thin);
-    ctx.stroke(p.ridge);
-    ctx.lineWidth = Math.max(m.lines.outline, thin);
-    ctx.stroke(p.edge);
   }
 
   /**

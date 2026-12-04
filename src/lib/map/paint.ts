@@ -3,14 +3,11 @@ import { DEFAULT_LAND_ELEVATION, ELEVATION_MAX } from './terrain';
 import type { RegionLayer } from '../world/types';
 
 // The painting tools: land and water (Stage 2), biomes (Stage 3), elevation (Stage 4), the
-// region overlays (Stage 9), a regional map's mountain areas (format 14). They change whole
-// cells, tell the map to redraw after every dab, and keep one undo history of whole strokes and
-// fills, covering land, biomes, elevation, regions and mountain areas together. Other edits
-// (icons placed by hand) add their own steps to the same history.
+// region overlays (Stage 9). They change whole cells, tell the map to redraw after every dab,
+// and keep one undo history of whole strokes and fills, covering land, biomes, elevation and
+// regions together. Other edits (icons placed by hand) add their own steps to the same history.
 
-export type PaintMode = 'land' | 'biome' | 'elevation' | 'region' | 'mountain';
-export type PaintChange = 'land' | 'biome' | 'elevation' | 'regions' | 'mountains';
-const changeOf = (mode: PaintMode): PaintChange => (mode === 'region' ? 'regions' : mode === 'mountain' ? 'mountains' : mode);
+export type PaintMode = 'land' | 'biome' | 'elevation' | 'region';
 export type ElevationOp = 'set' | 'raise' | 'lower' | 'smooth';
 
 export interface Brush {
@@ -22,8 +19,6 @@ export interface Brush {
   /** Region mode: the overlay painted, and the slot to paint (0 erases). */
   regionLayer: RegionLayer;
   regionSlot: number;
-  /** Mountain mode (regional maps): paint mountain area (true) or take it away (false). */
-  mountain: boolean;
   /** Elevation mode. */
   op: ElevationOp;
   /** Meters: the height for Set, the change at the brush's center per dab for Raise and Lower. */
@@ -38,8 +33,6 @@ export interface PaintTarget {
   biome: Uint8Array;
   elevation: Int16Array;
   regions: Record<RegionLayer, Uint16Array>;
-  /** A regional map's mountain areas (1 a mountain polygon); the world map has none. */
-  mountains?: Uint8Array;
 }
 
 interface Cells {
@@ -49,7 +42,6 @@ interface Cells {
   nation: Uint16Array;
   culture: Uint16Array;
   faction: Uint16Array;
-  mountain: Uint8Array;
 }
 
 interface CellStep {
@@ -72,8 +64,8 @@ export interface CustomStep {
 }
 
 type Step = { cells: CellStep } | { custom: CustomStep };
-/** A cell before a stroke: land, biome, elevation, nation, culture, faction, mountain. */
-type Before = [number, number, number, number, number, number, number];
+/** A cell before a stroke: land, biome, elevation, nation, culture, faction. */
+type Before = [number, number, number, number, number, number];
 
 const MAX_STEPS = 100;
 /** Soft edge for raising, lowering and smoothing: 1 at the center, 0 at the rim. */
@@ -89,7 +81,7 @@ export class MapPainter {
 
   constructor(
     private target: () => PaintTarget | null,
-    private onChange: (what: PaintChange) => void,
+    private onChange: (what: 'land' | 'biome' | 'elevation' | 'regions') => void,
     private onEdited: () => void,
     /**
      * Called when a stroke or fill has turned land cells into water (Caleb: icons disappear
@@ -152,19 +144,12 @@ export class MapPainter {
   }
 
   private remember(t: PaintTarget, c: number, changed: Map<number, Before>) {
-    if (!changed.has(c)) changed.set(c, [t.land[c], t.biome[c], t.elevation[c], t.regions.nation[c], t.regions.culture[c], t.regions.faction[c], t.mountains?.[c] ?? 0]);
+    if (!changed.has(c)) changed.set(c, [t.land[c], t.biome[c], t.elevation[c], t.regions.nation[c], t.regions.culture[c], t.regions.faction[c]]);
   }
 
-  /** Paints one cell in land, biome, region or mountain mode. Water never keeps a biome, a region (regions are for land, Caleb) or mountains; new land starts as low plains. */
+  /** Paints one cell in land, biome or region mode. Water never keeps a biome or a region (regions are for land, Caleb); new land starts as low plains. */
   private paintCell(t: PaintTarget, brush: Brush, c: number, changed: Map<number, Before>) {
     const land = t.land[c];
-    if (brush.mode === 'mountain') {
-      const v = brush.mountain ? 1 : 0;
-      if (!land || !t.mountains || t.mountains[c] === v) return false;
-      this.remember(t, c, changed);
-      t.mountains[c] = v;
-      return true;
-    }
     if (brush.mode === 'region') {
       const v = t.regions[brush.regionLayer];
       if (!land || v[c] === brush.regionSlot) return false;
@@ -194,7 +179,6 @@ export class MapPainter {
       t.regions.nation[c] = 0;
       t.regions.culture[c] = 0;
       t.regions.faction[c] = 0;
-      if (t.mountains) t.mountains[c] = 0;
     }
     return true;
   }
@@ -242,7 +226,7 @@ export class MapPainter {
       const under = cellAt(t.graph, x, y);
       if (under >= 0 && this.paintCell(t, brush, under, stroke)) changed = true;
     }
-    if (changed) this.onChange(changeOf(brush.mode));
+    if (changed) this.onChange(brush.mode === 'region' ? 'regions' : brush.mode);
   }
 
   /** Set, raise, lower or smooth the elevation of land cells under the brush. Water is left alone (the coast stays painted). */
@@ -286,8 +270,7 @@ export class MapPainter {
   /**
    * Fills the connected area around (x, y) (cells sharing an edge): in land mode, the land
    * or water you click; in biome mode, the land cells with the same biome as the one you click;
-   * in region mode, the land cells in the same region (of that overlay) as the one you click;
-   * in mountain mode, the land cells that are (or are not) mountains, as the one you click is.
+   * in region mode, the land cells in the same region (of that overlay) as the one you click.
    * Elevation has no fill.
    */
   fill(brush: Brush, x: number, y: number) {
@@ -300,18 +283,9 @@ export class MapPainter {
     const fromBiome = t.biome[seed];
     const layer = t.regions[brush.regionLayer];
     const fromRegion = layer[seed];
-    const mountains = t.mountains;
-    const fromMountain = mountains?.[seed] ?? 0;
-    if ((brush.mode === 'biome' || brush.mode === 'region' || brush.mode === 'mountain') && !fromLand) return;
-    if (brush.mode === 'mountain' && !mountains) return;
+    if ((brush.mode === 'biome' || brush.mode === 'region') && !fromLand) return;
     const same = (c: number) =>
-      brush.mode === 'land'
-        ? t.land[c] === fromLand
-        : brush.mode === 'region'
-          ? t.land[c] === 1 && layer[c] === fromRegion
-          : brush.mode === 'mountain'
-            ? t.land[c] === 1 && mountains![c] === fromMountain
-            : t.land[c] === 1 && t.biome[c] === fromBiome;
+      brush.mode === 'land' ? t.land[c] === fromLand : brush.mode === 'region' ? t.land[c] === 1 && layer[c] === fromRegion : t.land[c] === 1 && t.biome[c] === fromBiome;
     const changed = new Map<number, Before>();
     const seen = new Uint8Array(g.cellCount);
     const queue = [seed];
@@ -327,16 +301,16 @@ export class MapPainter {
       }
     }
     if (!changed.size) return;
-    this.onChange(changeOf(brush.mode));
+    this.onChange(brush.mode === 'region' ? 'regions' : brush.mode);
     this.record(t, changed);
   }
 
   private record(t: PaintTarget, changed: Map<number, Before>) {
     const n = changed.size;
-    const cells = (): Cells => ({ land: new Uint8Array(n), biome: new Uint8Array(n), elevation: new Int16Array(n), nation: new Uint16Array(n), culture: new Uint16Array(n), faction: new Uint16Array(n), mountain: new Uint8Array(n) });
+    const cells = (): Cells => ({ land: new Uint8Array(n), biome: new Uint8Array(n), elevation: new Int16Array(n), nation: new Uint16Array(n), culture: new Uint16Array(n), faction: new Uint16Array(n) });
     const step: CellStep = { cells: new Int32Array(n), before: cells(), after: cells() };
     let i = 0;
-    for (const [c, [land, biome, elevation, nation, culture, faction, mountain]] of changed) {
+    for (const [c, [land, biome, elevation, nation, culture, faction]] of changed) {
       step.cells[i] = c;
       step.before.land[i] = land;
       step.before.biome[i] = biome;
@@ -344,14 +318,12 @@ export class MapPainter {
       step.before.nation[i] = nation;
       step.before.culture[i] = culture;
       step.before.faction[i] = faction;
-      step.before.mountain[i] = mountain;
       step.after.land[i] = t.land[c];
       step.after.biome[i] = t.biome[c];
       step.after.elevation[i] = t.elevation[c];
       step.after.nation[i] = t.regions.nation[c];
       step.after.culture[i] = t.regions.culture[c];
       step.after.faction[i] = t.regions.faction[c];
-      step.after.mountain[i] = t.mountains?.[c] ?? 0;
       i++;
     }
     const drowned: number[] = [];
@@ -389,7 +361,6 @@ export class MapPainter {
     let landChanged = false;
     let elevationChanged = false;
     let regionsChanged = false;
-    let mountainsChanged = false;
     for (let i = 0; i < s.cells.cells.length; i++) {
       const c = s.cells.cells[i];
       if (t.land[c] !== data.land[i]) landChanged = true;
@@ -401,12 +372,8 @@ export class MapPainter {
       t.regions.nation[c] = data.nation[i];
       t.regions.culture[c] = data.culture[i];
       t.regions.faction[c] = data.faction[i];
-      if (t.mountains) {
-        if (t.mountains[c] !== data.mountain[i]) mountainsChanged = true;
-        t.mountains[c] = data.mountain[i];
-      }
     }
-    this.onChange(landChanged ? 'land' : elevationChanged ? 'elevation' : regionsChanged ? 'regions' : mountainsChanged ? 'mountains' : 'biome');
+    this.onChange(landChanged ? 'land' : elevationChanged ? 'elevation' : regionsChanged ? 'regions' : 'biome');
     if (s.cells.also) {
       if (forward) s.cells.also.redo();
       else s.cells.also.undo();
