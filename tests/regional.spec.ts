@@ -364,16 +364,20 @@ test('mountain areas are painted by hand on a regional map, drawn as ranges with
   await page.getByLabel('Brush size').fill('0');
   const p = await onScreen(page, spots[0].x, spots[0].y);
   const q = await onScreen(page, spots[1].x, spots[1].y);
+  // A click paints the polygon under it (and, at the smallest size, any whose middle is within half a polygon).
   await page.mouse.click(p.x, p.y);
-  await expect.poll(() => mountainCount(page)).toBe(before + 1);
+  await expect.poll(() => page.evaluate((c) => (window as unknown as Win).__wb.getMap()!.mountains![c], spots[0].c)).toBe(1);
+  const clicked = await mountainCount(page);
+  expect(clicked - before).toBeGreaterThanOrEqual(1);
+  expect(clicked - before).toBeLessThanOrEqual(3);
   await page.mouse.move(p.x, p.y);
   await page.mouse.down();
   await page.mouse.move(q.x, q.y, { steps: 12 });
   await page.mouse.up();
-  await expect.poll(() => mountainCount(page)).toBeGreaterThan(before + 2);
+  await expect.poll(() => mountainCount(page)).toBeGreaterThan(clicked + 1);
   const painted = await mountainCount(page);
   await page.keyboard.press('Control+z');
-  await expect.poll(() => mountainCount(page)).toBe(before + 1);
+  await expect.poll(() => mountainCount(page)).toBe(clicked);
   await page.keyboard.press('Control+y');
   await expect.poll(() => mountainCount(page)).toBe(painted);
 

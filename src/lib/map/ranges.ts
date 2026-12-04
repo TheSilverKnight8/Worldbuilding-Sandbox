@@ -1,6 +1,6 @@
 import { mixSeed } from '../rng';
 import { LINE, displace, rng, type Pt } from './art/ink';
-import { cellOutline } from './cells';
+import { buildCoast } from './coast';
 import { fbm, gradientNoise } from './generate';
 import { across, cellAt, cellsNear, type Graph } from './graph';
 import type { NoisyEdges } from './noisy';
@@ -44,7 +44,7 @@ export interface RangeMass {
   box: [number, number, number, number];
   /** Its polygons (its main biome colors it on the painterly map). */
   cells: Int32Array;
-  /** The area's ground, its lower slopes, under the peaks. */
+  /** The area's ground, its lower slopes, under the peaks (filled even-odd). */
   ground: Path2D;
   /** Back to front. */
   peaks: RangePeak[];
@@ -213,11 +213,13 @@ export function rangeDrawing(g: Graph, noisy: NoisyEdges, land: Uint8Array, moun
     spots.sort((p, q) => p.y - q.y || p.x - q.x);
     const peaks = spots.map((s, i) => peakAt(s.c, s.x, s.y, s.h, s.w, mixSeed(seed, 0x9e37 + ai * 977 + i)));
 
-    // The ground: the area's polygons, as one shape.
+    // The ground: the area's outline, traced as a coast is (filled even-odd: land inside it that is not mountains is a hole).
+    // (One shape per polygon was tried: with thousands of them, building the path took seconds.)
+    const mask = new Uint8Array(N);
+    for (const c of list) mask[c] = 1;
     const ground = new Path2D();
     const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const c of list) {
-      const o = cellOutline(g, noisy, c);
+    for (const o of buildCoast(g, mask, noisy).fill) {
       ground.moveTo(o[0], o[1]);
       for (let i = 2; i < o.length; i += 2) {
         ground.lineTo(o[i], o[i + 1]);

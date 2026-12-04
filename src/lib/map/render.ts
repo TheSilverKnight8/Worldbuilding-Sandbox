@@ -1262,10 +1262,10 @@ export class MapRenderer {
       }
       if (c) ctx.fillStyle = c.ground;
       else ctx.fillStyle = this.landPaper(ctx);
-      ctx.fill(mass.ground);
+      ctx.fill(mass.ground, 'evenodd');
       if (!c) {
         ctx.fillStyle = RANGE_ATLAS.ground;
-        ctx.fill(mass.ground);
+        ctx.fill(mass.ground, 'evenodd');
       }
       for (const p of mass.peaks) if (!out(p.box)) this.drawPeak(ctx, p, m, s, thin, c);
     }
