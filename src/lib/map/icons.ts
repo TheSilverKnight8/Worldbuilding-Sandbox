@@ -216,7 +216,7 @@ const cache = new Map<string, Sprite>();
 let cachedPixels = 0;
 const pending = new Map<string, () => void>();
 let frameEnds = 0;
-let onReady: (() => void) | null = null;
+const readyListeners = new Set<() => void>();
 /**
  * The frame being drawn, and the last frame each sprite was used in. Sprites used in this frame
  * or the one before are never forgotten to make room (Caleb: zoomed far in, icons popped in and
@@ -228,9 +228,12 @@ const usedIn = new Map<string, number>();
 /** A stand-in made at once when an icon has no sprite of any size yet, so it is never left out. */
 const STAND_IN = 64;
 
-/** Called once sprites asked for while drawing (and made later, so drawing stays quick) are ready: draw again. */
-export function onSpritesReady(fn: (() => void) | null) {
-  onReady = fn;
+/** Calls `fn` once sprites asked for while drawing (and made later, so drawing stays quick) are ready: draw again. Returns how to stop. Several drawings (the map, a preview over it) can listen at once. */
+export function onSpritesReady(fn: () => void): () => void {
+  readyListeners.add(fn);
+  return () => {
+    readyListeners.delete(fn);
+  };
 }
 
 /**
@@ -377,7 +380,7 @@ function runPending() {
     if (performance.now() > until) break;
   }
   if (pending.size) window.setTimeout(runPending, 0);
-  else onReady?.();
+  else for (const fn of [...readyListeners]) fn();
 }
 
 /**

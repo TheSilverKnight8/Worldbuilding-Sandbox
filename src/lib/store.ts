@@ -14,6 +14,7 @@ import { FORMAT_VERSION, download, emptyRegions, exportFile, exportFileName, rea
 import { KIND_LABEL, linksIn, withoutRef, type EntryKind } from './world/entries';
 import { WORLD_MAP, mapInfoOf, withEveryMap, withMapInfo } from './world/maps';
 import { lastMapFor } from './session';
+import { makeRegional, type RegionBox, type RegionalMade } from './map/regional';
 import { metaOf, type BiomeFields, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type RegionalMap, type River, type Road, type Decoration, type RegionLayer, REGION_LAYERS, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
 
 export interface SaveStatus {
@@ -51,6 +52,8 @@ export interface AppState {
   mapKey: string;
   /** Goes up each time a map's data finishes loading (for views that read a map other than the one shown). */
   mapsLoaded: number;
+  /** A regional map is being made: its box is being chosen on the world map. */
+  makingRegional: boolean;
 }
 
 let state: AppState = {
@@ -62,6 +65,7 @@ let state: AppState = {
   notice: null,
   mapKey: WORLD_MAP,
   mapsLoaded: 0,
+  makingRegional: false,
 };
 
 export function dismissNotice() {
@@ -253,7 +257,7 @@ export async function openWorld(id: string) {
       world = { ...s.doc, map: s.map };
       seeded = true;
     }
-    set({ open: { kind: 'ready', world }, save: { state: 'saved' }, mapKey: WORLD_MAP });
+    set({ open: { kind: 'ready', world }, save: { state: 'saved' }, mapKey: WORLD_MAP, makingRegional: false });
     emitMap('all');
     // A world saved by an older version of the app is saved again in the current format.
     if (stored.version < FORMAT_VERSION || lostMap || seeded || riversFitted) markDirty();
@@ -275,7 +279,7 @@ export async function closeWorld() {
   loadedMaps.clear();
   loadingMaps.clear();
   dirtyLayers.clear();
-  if (state.open.kind !== 'none') set({ open: { kind: 'none' }, notice: null, mapKey: WORLD_MAP });
+  if (state.open.kind !== 'none') set({ open: { kind: 'none' }, notice: null, mapKey: WORLD_MAP, makingRegional: false });
 }
 
 /** Changes the open world. Every change goes through here, and saves by itself. */
@@ -549,7 +553,8 @@ export async function openMap(key: string): Promise<Result> {
     set({ notice: 'This map’s stored data could not be read.' });
     return { ok: false, reason: 'This map’s stored data could not be read.' };
   }
-  set({ mapKey: key });
+  // A regional map's box is chosen on the world map: showing another map stops choosing it.
+  set({ mapKey: key, ...(key !== WORLD_MAP ? { makingRegional: false } : {}) });
   lastMapFor(doc.id).set(key === WORLD_MAP ? null : key);
   emitMap('all');
   return { ok: true, value: undefined };
@@ -629,6 +634,63 @@ export async function addRegionalMap(draft: RegionalDraft): Promise<Result<strin
   scrubDeleted(id, draft.data);
   set({ mapsLoaded: state.mapsLoaded + 1 });
   return { ok: true, value: id };
+}
+
+/** Starts making a regional map: the world map is shown, to choose its box on. */
+export async function startRegional(): Promise<Result> {
+  const doc = openDoc();
+  if (!doc?.map) return { ok: false, reason: 'A regional map is made from the world map, and this world has none yet.' };
+  const r = await openMap(WORLD_MAP);
+  if (!r.ok) return r;
+  set({ makingRegional: true });
+  return { ok: true, value: undefined };
+}
+
+/** Stops making a regional map (kept or not). */
+export function endRegional() {
+  if (state.makingRegional) set({ makingRegional: false });
+}
+
+/** A regional map of `box` on the world map, made but not kept (for the preview). Null if the world map is not there. */
+export function previewRegional(box: RegionBox, seed: number): RegionalMade | null {
+  const doc = openDoc();
+  const data = getWorldMap();
+  if (!doc?.map || !data) return null;
+  return makeRegional({ map: doc.map, data }, box, seed);
+}
+
+/** Keeps a regional map made by previewRegional, names it, and shows it. */
+export async function keepRegional(made: RegionalMade, name: string, box: RegionBox): Promise<Result<string>> {
+  const doc = openDoc();
+  const m = doc?.map;
+  if (!m) return { ok: false, reason: 'This world has no world map.' };
+  const r = await addRegionalMap({
+    name,
+    from: { ...box },
+    map: {
+      widthKm: made.widthKm,
+      heightKm: made.heightKm,
+      width: made.width,
+      height: made.height,
+      seed: made.seed,
+      biomeSlots: [...m.biomeSlots],
+      biomesSeeded: true,
+      icons: made.icons,
+      hiddenAuto: [],
+      rivers: made.rivers,
+      cliffs: made.cliffs,
+      texts: [],
+      roads: made.roads,
+      decorations: [],
+      regionSlots: { nation: [...m.regions.nation.slots], culture: [...m.regions.culture.slots], faction: [...m.regions.faction.slots] },
+    },
+    data: { graph: made.graph, land: made.land, biome: made.biome, elevation: made.elevation, regions: made.regions, mountains: made.mountains },
+  });
+  if (!r.ok) return r;
+  endRegional();
+  const shown = await openMap(r.value);
+  if (!shown.ok) return shown;
+  return r;
 }
 
 async function loadMap(worldId: string, m: MapInfo): Promise<{ data: MapData; reset: boolean } | null> {

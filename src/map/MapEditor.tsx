@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useLocation, useNavigate } from 'react-router';
 import { Flag, Hand, Layers, Maximize, PaintBucket, Paintbrush, Redo2, Route, Undo2 } from 'lucide-react';
 import { Input, Kbd, Segmented, Select, cx } from '../components/ui';
-import { addEntry, emitMap, getMap, getMapVersion, getState, mapEdited, regionSlotFor, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts, shownMapInfo } from '../lib/store';
+import { addEntry, emitMap, getMap, getMapVersion, getState, mapEdited, regionSlotFor, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts, shownMapInfo, useApp } from '../lib/store';
+import { WORLD_MAP } from '../lib/world/maps';
 import { defaultDecorationSize } from '../lib/map/decorations';
 import { DecorationsPanel, type DecoSettings } from './DecorationsPanel';
 import { NoisyEdges } from '../lib/map/noisy';
@@ -33,7 +34,8 @@ import { IconsPanel, type IconSettings } from './IconsPanel';
 import { CliffsPanel } from './CliffsPanel';
 import { ExportMenu } from './ExportMenu';
 import { MapList } from './MapList';
-import { MapCanvas, type CliffTool, type DecoTool, type Erased, type Hover, type IconTool, type MapCanvasHandle, type RiverTool, type RoadTool, type StrokePhase, type TextTool, type Tool } from './MapCanvas';
+import { RegionalMaker } from './RegionalMaker';
+import { MapCanvas, type AreaBox, type CliffTool, type DecoTool, type Erased, type Hover, type IconTool, type MapCanvasHandle, type RiverTool, type RoadTool, type StrokePhase, type TextTool, type Tool } from './MapCanvas';
 import { RiversPanel } from './RiversPanel';
 
 type Mode = PaintMode | 'rivers' | 'cliffs' | 'roads' | 'icons' | 'text' | 'decorations' | 'nodes';
@@ -97,6 +99,13 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   const style: MapStyle = useSyncExternalStore(onLookChange, () => lookFor(world.id));
   const setStyle = (s: MapStyle) => setLook(world.id, s);
   const [overlay, setOverlay] = useState(false);
+  // Making a regional map (format 14): its box is chosen on the world map.
+  const onWorldMap = useApp((s) => s.mapKey) === WORLD_MAP;
+  const makingRegional = useApp((s) => s.makingRegional) && onWorldMap;
+  const [areaBox, setAreaBox] = useState<AreaBox | null>(null);
+  useEffect(() => {
+    if (!makingRegional) setAreaBox(null);
+  }, [makingRegional]);
   // The region overlays shown (Stage 9), remembered per world on this computer.
   const [shown, setShown] = useState<ShownRegions>(() => shownRegionsFor(world.id));
   const [regionsMenu, setRegionsMenu] = useState(false);
@@ -1085,7 +1094,11 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
             iconBrush={iconBrush}
             onIconBrush={brushIcons}
             onErase={erase}
+            boxMode={makingRegional}
+            areaBox={areaBox}
+            onBox={(b) => b && setAreaBox(b)}
           />
+          {makingRegional && <RegionalMaker world={world} box={areaBox} look={style} />}
           {/* The world's maps, over the map's top-left corner. */}
           <MapList world={world} />
           {/* How the map is shown, over its top-right corner. */}

@@ -159,6 +159,19 @@ interface Props {
   onMoveIcon: (id: string, x: number, y: number) => void;
   /** Takes over an icon the app drew by itself (it becomes a placed icon); returns the new icon's ID. `meters` is the ground's height under it. */
   onAdoptIcon: (p: Placement, meters: number) => string;
+  /** Choosing a regional map's area (format 14): a drag draws a box on the map, which `onBox` is given (null for a click). */
+  boxMode?: boolean;
+  /** The box chosen, shown with the rest of the map dimmed. */
+  areaBox?: AreaBox | null;
+  onBox?: (box: AreaBox | null) => void;
+}
+
+/** A box on the map, in map units. */
+export interface AreaBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 const MAX_SCALE = 60;
@@ -213,7 +226,9 @@ export function MapCanvas(props: Props) {
   const cliffLines = useRef<{ id: string; pts: [number, number][] }[] | null>(null);
   const [hoverCell, setHoverCell] = useState(-1);
   const [space, setSpace] = useState(false);
-  const drag = useRef<{ kind: 'pan' | 'paint' | 'stroke' | 'icon' | 'river' | 'cliff' | 'text' | 'move-text' | 'road' | 'mark' | 'deco'; x: number; y: number; vx: number; vy: number; id?: string; ox?: number; oy?: number } | null>(null);
+  const drag = useRef<{ kind: 'pan' | 'paint' | 'stroke' | 'icon' | 'river' | 'cliff' | 'text' | 'move-text' | 'road' | 'mark' | 'deco' | 'box'; x: number; y: number; vx: number; vy: number; id?: string; ox?: number; oy?: number } | null>(null);
+  /** While a regional map's box is dragged: its first corner and the corner under the pointer. */
+  const [boxDraft, setBoxDraft] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   /** While an icon is dragged: its new position (committed when the drag ends). */
   const [moving, setMoving] = useState<{ id: string; x: number; y: number } | null>(null);
   /** Nodes mode: the icon or text under the cursor. */
@@ -533,10 +548,9 @@ export function MapCanvas(props: Props) {
   // Icon drawings made in the background are ready: draw again.
   useEffect(() => {
     // Sprites made in the background: draw again, unless the view is still moving (it is drawn once it settles).
-    onSpritesReady(() => {
+    return onSpritesReady(() => {
       if (!settle.current) drawSoon();
     });
-    return () => onSpritesReady(null);
   }, [drawSoon]);
 
   useEffect(() => drawSoon(), [style, overlay, shownTexts, roads, shownDecos, regionLayers, drawSoon]);
@@ -754,6 +768,14 @@ export function MapCanvas(props: Props) {
     // Working on the map lets go of any field in the side panel (which saves what was typed there), so keys like Delete reach the map.
     if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
     const p = toMap(e.clientX, e.clientY);
+    if (props.boxMode) {
+      const x = Math.max(0, Math.min(graph.width, p.x));
+      const y = Math.max(0, Math.min(graph.height, p.y));
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      drag.current = { kind: 'box', x: e.clientX, y: e.clientY, vx: 0, vy: 0 };
+      setBoxDraft({ x0: x, y0: y, x1: x, y1: y });
+      return;
+    }
     if (e.altKey) {
       const h = hoverAt(e.clientX, e.clientY);
       if (h) onPick(h);
@@ -926,7 +948,10 @@ export function MapCanvas(props: Props) {
       return;
     }
     if (d.kind === 'pan') setView((v) => ({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y }));
-    else if (d.kind === 'move-text' && d.id) {
+    else if (d.kind === 'box') {
+      const p = toMap(e.clientX, e.clientY);
+      setBoxDraft((b) => (b ? { ...b, x1: Math.max(0, Math.min(graph.width, p.x)), y1: Math.max(0, Math.min(graph.height, p.y)) } : b));
+    } else if (d.kind === 'move-text' && d.id) {
       const p = toMap(e.clientX, e.clientY);
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 3) setMovingText({ id: d.id, x: p.x + (d.ox ?? 0), y: p.y + (d.oy ?? 0) });
     } else if (d.kind === 'deco' && d.id) {
@@ -957,6 +982,15 @@ export function MapCanvas(props: Props) {
 
   const onPointerUp = () => {
     const d = drag.current;
+    if (d?.kind === 'box') {
+      drag.current = null;
+      const b = boxDraft;
+      setBoxDraft(null);
+      // A click (a box too small to see) chooses nothing.
+      if (!b || Math.abs(b.x1 - b.x0) * viewRef.current.scale < 6 || Math.abs(b.y1 - b.y0) * viewRef.current.scale < 6) props.onBox?.(null);
+      else props.onBox?.({ x: Math.min(b.x0, b.x1), y: Math.min(b.y0, b.y1), width: Math.abs(b.x1 - b.x0), height: Math.abs(b.y1 - b.y0) });
+      return;
+    }
     if (d?.kind === 'stroke') {
       if (erasing) props.onErase({ ids: [], autos: [] }, 'end');
       else props.onIconBrush([], 'end');
@@ -1053,7 +1087,7 @@ export function MapCanvas(props: Props) {
     if (riverMode) return riverTool === 'draw' || riverTool === 'route' ? 'edge' : null;
     if (cliffMode) return cliffTool === 'draw' ? 'edge' : null;
     if (roadMode) return roadTool === 'polygons' ? 'cell' : null;
-    if (textMode || decoMode || nodeMode) return null;
+    if (textMode || decoMode || nodeMode || props.boxMode) return null;
     return tool === 'fill' ? 'cell' : 'brush';
   })();
   // The outline of the cell under the cursor: its wiggly edges, as the map draws them.
@@ -1183,7 +1217,7 @@ export function MapCanvas(props: Props) {
     : [];
   const panning = tool === 'hand' || space;
   // A brush (painting, the icon brush, erasing) is shown by the polygons it works on, outlined, with no circle (Caleb, as Nortantis); the pointer is a crosshair.
-  const showBrush = cursor && !panning && !error && (erasing || iconBrushing || (!iconMode && !riverMode && !cliffMode && !roadMode && !decoMode && !textMode && !nodeMode && tool === 'brush'));
+  const showBrush = cursor && !panning && !error && !props.boxMode && (erasing || iconBrushing || (!iconMode && !riverMode && !cliffMode && !roadMode && !decoMode && !textMode && !nodeMode && tool === 'brush'));
   // The selected road (a dashed line along it), the stretch marked on it, and a freehand road being clicked out.
   const selectedRoadArt = roadMode && selectedRoad ? deriveRoads().find((d) => d.id === selectedRoad) : undefined;
   const selectedRoadLine = selectedRoadArt ? selectedRoadArt.line.map(([x, y]) => toScreen([x, y])).join(' ') : null;
@@ -1202,12 +1236,25 @@ export function MapCanvas(props: Props) {
     return t ? textOutline(measureContext(), t, graph.spacing).map(toScreen).join(' ') : null;
   })();
 
+  // A regional map's box, being dragged or chosen, with its size in km.
+  const areaShown = (() => {
+    if (!props.boxMode) return null;
+    const b = boxDraft ? { x: Math.min(boxDraft.x0, boxDraft.x1), y: Math.min(boxDraft.y0, boxDraft.y1), width: Math.abs(boxDraft.x1 - boxDraft.x0), height: Math.abs(boxDraft.y1 - boxDraft.y0) } : props.areaBox;
+    if (!b) return null;
+    const km = (u: number) => {
+      const v = u * kmPerUnit;
+      return v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(1);
+    };
+    return { l: view.x + b.x * view.scale, t: view.y + b.y * view.scale, w: b.width * view.scale, h: b.height * view.scale, label: `${km(b.width)} × ${km(b.height)} km` };
+  })();
+  const boxSize = { w: box.current?.clientWidth ?? 0, h: box.current?.clientHeight ?? 0 };
+
   return (
     <div
       ref={box}
       className="relative h-full w-full touch-none overflow-hidden select-none"
       style={{
-        cursor: panning ? (drag.current?.kind === 'pan' ? 'grabbing' : 'grab') : showBrush ? 'crosshair' : decoMode ? (decoTool === 'place' ? 'copy' : drag.current?.kind === 'deco' ? 'grabbing' : 'default') : roadMode ? (roadTool === 'select' ? 'default' : 'crosshair') : riverMode ? (riverTool === 'select' ? 'default' : 'crosshair') : cliffMode ? (cliffTool === 'select' ? 'default' : 'crosshair') : textMode ? (textTool === 'select' ? (drag.current?.kind === 'move-text' ? 'grabbing' : 'default') : 'text') : nodeMode ? (hoverItem ? 'pointer' : 'default') : iconMode ? (drag.current?.kind === 'icon' ? 'grabbing' : iconTool === 'select' ? 'default' : 'copy') : tool === 'fill' ? 'cell' : 'crosshair',
+        cursor: panning ? (drag.current?.kind === 'pan' ? 'grabbing' : 'grab') : showBrush || props.boxMode ? 'crosshair' : decoMode ? (decoTool === 'place' ? 'copy' : drag.current?.kind === 'deco' ? 'grabbing' : 'default') : roadMode ? (roadTool === 'select' ? 'default' : 'crosshair') : riverMode ? (riverTool === 'select' ? 'default' : 'crosshair') : cliffMode ? (cliffTool === 'select' ? 'default' : 'crosshair') : textMode ? (textTool === 'select' ? (drag.current?.kind === 'move-text' ? 'grabbing' : 'default') : 'text') : nodeMode ? (hoverItem ? 'pointer' : 'default') : iconMode ? (drag.current?.kind === 'icon' ? 'grabbing' : iconTool === 'select' ? 'default' : 'copy') : tool === 'fill' ? 'cell' : 'crosshair',
       }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -1236,6 +1283,16 @@ export function MapCanvas(props: Props) {
       />
       <canvas ref={canvas} className="pointer-events-none absolute inset-0 h-full w-full origin-top-left" style={{ transform }} />
       <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" aria-hidden>
+        {areaShown && (
+          <g data-testid="area-box">
+            <path d={`M0,0H${boxSize.w}V${boxSize.h}H0Z M${areaShown.l},${areaShown.t}h${areaShown.w}v${areaShown.h}h${-areaShown.w}Z`} fill="#002657" fillOpacity={0.28} fillRule="evenodd" />
+            <rect x={areaShown.l} y={areaShown.t} width={areaShown.w} height={areaShown.h} fill="none" stroke="#fffaf0" strokeWidth={3} />
+            <rect x={areaShown.l} y={areaShown.t} width={areaShown.w} height={areaShown.h} fill="none" stroke="#002657" strokeWidth={1.5} strokeDasharray="6 4" />
+            <text x={areaShown.l + 6} y={areaShown.t - 8} fill="#002657" stroke="#fffaf0" strokeWidth={4} paintOrder="stroke" fontSize={13} fontWeight={600} data-testid="area-size">
+              {areaShown.label}
+            </text>
+          </g>
+        )}
         {hoverOutline && <polygon points={hoverOutline} fill="none" stroke="#fc3f3f" strokeWidth={1.6} strokeLinejoin="round" data-testid="hover-cell" />}
         {hoverBrush && (
           <g data-testid="hover-cells" data-count={hoverBrush.count}>

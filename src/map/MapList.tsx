@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Map as MapIcon, Pencil, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, Map as MapIcon, Pencil, Plus, Trash2 } from 'lucide-react';
 import { alertDialog, confirmDialog, promptDialog } from '../components/dialogs';
 import { cx } from '../components/ui';
-import { deleteRegionalMap, openMap, renameRegionalMap, useApp } from '../lib/store';
+import { deleteRegionalMap, openMap, renameRegionalMap, startRegional, useApp } from '../lib/store';
 import { WORLD_MAP, allMaps } from '../lib/world/maps';
 import type { WorldDoc } from '../lib/world/types';
 
@@ -36,6 +36,11 @@ export function MapList({ world }: { world: WorldDoc }) {
     setOpen(false);
     const next = await promptDialog({ title: 'Rename the map', label: 'Name', value: name });
     if (next !== null) renameRegionalMap(key, next);
+  };
+  const startNew = async () => {
+    setOpen(false);
+    const r = await startRegional();
+    if (!r.ok) void alertDialog({ title: 'Could not start a regional map', body: r.reason });
   };
   const remove = async (key: string, name: string) => {
     setOpen(false);
@@ -85,6 +90,14 @@ export function MapList({ world }: { world: WorldDoc }) {
             </div>
           ))}
           {maps.length === 1 && <p className="px-2 pb-1 pt-1.5 text-xs text-muted">No regional maps yet.</p>}
+          {world.map && (
+            <div className="mt-1 border-t border-line pt-1">
+              <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-raised" onClick={() => void startNew()}>
+                <Plus className="size-4 shrink-0 text-muted" />
+                New regional map…
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

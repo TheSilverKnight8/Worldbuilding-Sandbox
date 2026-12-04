@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cells, collectErrors, generateMap, home, mapReady, newWorld, openWorld, saved, type Win } from './helpers';
+import { cells, collectErrors, generateMap, home, mapReady, newWorld, onScreen, openWorld, saved, type Win } from './helpers';
 
 // Regional maps (format 14, Caleb): a world keeps its world map and the regional maps made from
 // it; the Map view lists them (over the map's top-left corner) to switch, rename and delete; an
@@ -211,4 +211,103 @@ test('an entry placed on a regional map is listed there, and deleting biomes and
   world = await openWorld(page);
   expect(world.regionalMaps[0].map.icons.map((i) => [i.id, i.entry])).toEqual([['node-icon', undefined]]);
   expect(key).toBe(world.regionalMaps[0].id);
+});
+
+test('a regional map is made from a box dragged on the world map, previewed, made again and kept, with its settlements', async ({ page }) => {
+  const errors = collectErrors(page);
+  await newWorld(page);
+  await generateMap(page);
+  // A settlement in the middle of the map, linked to an entry.
+  const [spot] = await cells(page, 1, true);
+  const entry = await page.evaluate(({ x, y }) => {
+    const wb = (window as unknown as Win).__wb;
+    const r = wb.addEntry('settlement', 'Harrowgate');
+    if (!r.ok) throw new Error(r.reason);
+    const s = wb.getState().open;
+    if (s.kind !== 'ready') throw new Error('not open');
+    wb.setPlacedIcons([...s.world.map!.icons, { id: 'world-town', kind: 'town', x, y, size: 4, variant: 0, color: '#b5523b', entry: r.value }]);
+    return r.value;
+  }, spot);
+  const g = await page.evaluate(() => {
+    const d = (window as unknown as Win).__wb.getWorldMap()!;
+    return { w: d.graph.width, h: d.graph.height };
+  });
+
+  await page.getByTestId('map-shown').click();
+  await page.getByRole('menuitem', { name: 'New regional map…' }).click();
+  const maker = page.getByRole('group', { name: 'New regional map' });
+  await expect(maker).toContainText('Drag a box');
+  const box = { x: spot.x - g.w * 0.12, y: spot.y - g.h * 0.1, width: g.w * 0.24, height: g.h * 0.2 };
+  const a = await onScreen(page, box.x, box.y);
+  const b = await onScreen(page, box.x + box.width, box.y + box.height);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.getByTestId('area-size')).toContainText('km');
+  await expect(page.getByTestId('regional-size')).toContainText('times finer');
+  await maker.getByRole('textbox', { name: 'Name' }).fill('The heartland');
+  await maker.getByRole('button', { name: 'Preview' }).click();
+  const preview = page.getByRole('dialog', { name: 'Regional map preview' });
+  await expect(preview.getByTestId('regional-preview')).toBeVisible();
+  await preview.getByRole('button', { name: 'Make again' }).click();
+  await expect(preview.getByRole('button', { name: 'Make again' })).toBeEnabled();
+  await preview.getByRole('button', { name: 'Keep this map' }).click();
+  await expect(page.getByTestId('map-shown')).toHaveText('The heartland');
+  await mapReady(page);
+  await saved(page);
+
+  const world = await openWorld(page);
+  expect(world.regionalMaps).toHaveLength(1);
+  const r = world.regionalMaps[0];
+  const kmPerUnit = world.map!.widthKm / world.map!.width;
+  expect(r.map.widthKm).toBeCloseTo(r.from.width * kmPerUnit, 3);
+  expect(r.map.biomeSlots).toEqual(world.map!.biomeSlots);
+  expect(r.map.texts).toEqual([]);
+  expect(r.map.decorations).toEqual([]);
+  // Mountains became areas, not icons; the settlement came over with its entry link.
+  expect(r.map.icons.some((i) => i.kind === 'mountain')).toBe(false);
+  expect(r.map.icons.filter((i) => i.entry === entry).map((i) => i.kind)).toEqual(['town']);
+  // About as much of it is land as of the box on the world map.
+  const share = await page.evaluate((from) => {
+    const wb = (window as unknown as Win).__wb;
+    const w = wb.getWorldMap()!;
+    let inBox = 0;
+    let land = 0;
+    for (let c = 0; c < w.graph.cellCount; c++) {
+      const x = w.graph.centers[c * 2];
+      const y = w.graph.centers[c * 2 + 1];
+      if (x < from.x || y < from.y || x > from.x + from.width || y > from.y + from.height) continue;
+      inBox++;
+      land += w.land[c];
+    }
+    const m = wb.getMap()!;
+    return { world: land / inBox, regional: m.land.reduce((n, v) => n + v, 0) / m.land.length, mountains: !!m.mountains };
+  }, r.from);
+  expect(Math.abs(share.world - share.regional)).toBeLessThan(0.12);
+  expect(share.mountains).toBe(true);
+
+  // The entry has a place on both maps.
+  await page.goto(`/world/${world.id}/entries/${entry}`);
+  await page.waitForFunction(() => (window as unknown as Win).__wb.getState().open.kind === 'ready');
+  const onMap = page.getByRole('region', { name: 'On the map' });
+  await expect(onMap.getByRole('listitem')).toHaveCount(2);
+  await expect(onMap).toContainText('on World map');
+  await expect(onMap).toContainText('on The heartland');
+  expect(errors).toEqual([]);
+});
+
+test('the same box and seed make the same regional map', async ({ page }) => {
+  await newWorld(page);
+  await generateMap(page);
+  const same = await page.evaluate(() => {
+    const wb = (window as unknown as Win).__wb;
+    const g = wb.getWorldMap()!.graph;
+    const box = { x: g.width * 0.3, y: g.height * 0.3, width: g.width * 0.3, height: g.height * 0.25 };
+    const a = wb.previewRegional(box, 99)!;
+    const b = wb.previewRegional(box, 99)!;
+    const eq = (p: ArrayLike<number>, q: ArrayLike<number>) => p.length === q.length && Array.from(p).every((v, i) => v === q[i]);
+    return eq(a.land, b.land) && eq(a.biome, b.biome) && eq(a.elevation, b.elevation) && eq(a.mountains, b.mountains) && a.rivers.length === b.rivers.length;
+  });
+  expect(same).toBe(true);
 });
