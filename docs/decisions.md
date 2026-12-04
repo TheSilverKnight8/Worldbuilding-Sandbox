@@ -782,6 +782,16 @@ Measured in every mode and tool (25 in all): the toolbar fitted at 1,920 pixels 
 | Modes | A **Mode** dropdown at the toolbar's left, in place of the eleven buttons; the toolbar stays one row at a fixed height, so the map never moves. |
 | Fitting | Also a little tighter: gaps between groups 12 pixels (were 16), the height field and the Size slider a little narrower. Every mode and tool now fits from 1,300 pixels wide (measured at 1,300, 1,366, 1,440 and 1,920); below that it still scrolls sideways. |
 
+## Crash safety (after renaming worlds)
+
+Caleb picked this from a list of things to set in place before bigger plans: before it, a screen that failed to draw made the whole app blank, with no way to reach the world.
+
+| Item | Choice |
+| --- | --- |
+| Where | Round the pages, round each of a world's views (the map, the entries, the diplomacy web, the timeline) on its own, and round the whole app. One view failing leaves the others as they were: the map keeps its view and its undo history while the entries fail, say. |
+| What shows | In place of the screen that failed: "Something went wrong in the entries" (or the map, the diplomacy web, the timeline, this page, the app), that the changes made so far are kept (the app saves them by itself, apart from the screens), the error's own words, and **Try again**, **Export** the world (when one is open) and **Back to worlds** (a fresh start of the Worlds page). Opening another page or entry tries the screen again. The problem is also written to the browser's console. |
+| Not covered | Errors outside drawing a screen (a button's action, a timer, the map's own drawing on its canvas) did not blank the app before and are not caught here; they show in the console. |
+
 ## Land at the map's edges, and renaming worlds (after the map editing feedback)
 
 Caleb asked for map generation to be able to let land reach the edges, like Nortantis, and for worlds to be renamed if they could not be (they could not). His answers:

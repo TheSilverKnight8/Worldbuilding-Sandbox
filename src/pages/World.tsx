@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect } from 'react';
 import { useParams } from 'react-router';
 import { AlertTriangle, ArrowLeft, X } from 'lucide-react';
+import { ScreenError } from '../components/ScreenError';
 import { ButtonLink, Spinner, cx } from '../components/ui';
 // The entries (and their editor) load only when first opened, so the map opens as quickly as before.
 const EntriesView = lazy(() => import('../entries/EntriesView').then((m) => ({ default: m.EntriesView })));
@@ -31,7 +32,10 @@ export function WorldPage() {
     return (
       <div className="relative h-full">
         {/* The map stays as it was (view, tools, undo) while the entries are shown. */}
-        <div className={cx('h-full', view !== 'map' && 'hidden')}>{map && data ? <MapEditor world={open.world} map={map} graph={data.graph} active={view === 'map'} /> : view === 'map' && <MapSetup />}</div>
+        {/* Each view has its own crash safety: one failing leaves the others (and the map's view and undo history) as they were. */}
+        <div className={cx('h-full', view !== 'map' && 'hidden')}>
+          <ScreenError what="the map">{map && data ? <MapEditor world={open.world} map={map} graph={data.graph} active={view === 'map'} /> : view === 'map' && <MapSetup />}</ScreenError>
+        </div>
         {view === 'entries' && (
           <Suspense
             fallback={
@@ -41,7 +45,9 @@ export function WorldPage() {
               </div>
             }
           >
-            <EntriesView world={open.world} entryId={entryId} />
+            <ScreenError what="the entries" resetKey={entryId ?? ''}>
+              <EntriesView world={open.world} entryId={entryId} />
+            </ScreenError>
           </Suspense>
         )}
         {view === 'diplomacy' && (
@@ -53,7 +59,9 @@ export function WorldPage() {
               </div>
             }
           >
-            <DiplomacyView world={open.world} />
+            <ScreenError what="the diplomacy web">
+              <DiplomacyView world={open.world} />
+            </ScreenError>
           </Suspense>
         )}
         {view === 'timeline' && (
@@ -65,7 +73,9 @@ export function WorldPage() {
               </div>
             }
           >
-            <TimelineView world={open.world} />
+            <ScreenError what="the timeline">
+              <TimelineView world={open.world} />
+            </ScreenError>
           </Suspense>
         )}
         {notice && (
