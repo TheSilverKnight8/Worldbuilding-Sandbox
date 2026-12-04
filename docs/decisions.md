@@ -843,6 +843,7 @@ Caleb's next ideas: two more sizes of map besides the world map, a regional map 
 | Looks | Both looks (atlas and painterly), if possible. |
 | How many maps a world can hold | No limit, if possible: the largest workable size is to be found by testing. |
 | Inspiration for regional maps | FEGBA maps (the Game Boy Advance Fire Emblem map style), the mountains above all. A style reference only, as with the Nortantis art packs: drawn in code, never copied or traced. |
+| How FEGBA applies | Not pixel art: the same shape and scale, in both looks. Reference: the FE7 (The Blazing Blade) chapter maps on the Fire Emblem Wiki, looked at, never copied or kept in the repository. What they show: each mountain is one mass covering its real ground, often a long range running at a slant, many map squares long beside towns and forts one square wide; a crest of several peaks; lit slopes to the left and shaded slopes to the right, in ribs running down from the crest; a ragged foot, with small single peaks and low rolling hills round it. |
 | Mountain size on a regional map | More or less the true size of the mountains, for the map's scale. |
 | What a building plan belongs to | A landmark entry. |
 | A building plan's levels | Floors, or common elevation planes, one shown at a time. |
