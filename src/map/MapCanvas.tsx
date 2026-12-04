@@ -309,8 +309,8 @@ export function MapCanvas(props: Props) {
     if (!map || (!iconsStale.current && b && b.placed === l.placed && b.hidden === l.hidden && b.shapes === l.shapes && b.cliffs === l.cliffs && b.roads === roadArt)) return icons.current;
     // Icons on polygons the stroke under way has turned into water are not drawn (they are taken away when it ends).
     const drowned = painter.drowned();
-    const placedNow = drowned.size ? l.placed.filter((i) => !drowned.has(iconCell(graph, i))) : l.placed;
-    let all = mapIcons(map.graph, map.land, map.biome, l.looks, seed, placedNow, l.hidden, l.shapes, l.cliffs, derive().falls);
+    const keep = drowned.size ? (i: PlacedIcon) => !drowned.has(iconCell(graph, i)) : undefined;
+    let all = mapIcons(map.graph, map.land, map.biome, l.looks, seed, l.placed, l.hidden, l.shapes, l.cliffs, derive().falls, keep);
     // A biome's plants are kept off the roads.
     if (roadArt.length) {
       const near = nearRoads(roadArt, graph.spacing);
