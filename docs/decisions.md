@@ -826,6 +826,23 @@ Caleb picked tests in the repository, with a check on GitHub.
 | On GitHub | `.github/workflows/check.yml` runs the type check, the build and the tests on every push to a branch other than `main`; `deploy.yml` runs the same check first and publishes only if it passes. In CI a failed test is tried once more before it counts. |
 | Not tested | The look of the drawings (checked by eye and with the one-off pixel comparisons written down above); speed (this machine draws without a graphics card). |
 
+## Regional maps, city maps and building plans (asked after the zooming fixes; not built yet)
+
+Caleb's next ideas: two more sizes of map besides the world map, a regional map (a zoomed-in area of the world map, in more detail) and a city map (the layout of a city), and, within that, the layout of a single building. For later; asked now so the plan can be settled first. A world holds one map today (`map` in `src/lib/world/types.ts`), so these need a change to the agreed data shape and the save format, asked before it is made.
+
+| Question | Answer |
+| --- | --- |
+| A regional map, once made | Stands on its own (for simplicity): later changes to the world map do not reach it. |
+| Showing regional maps on the world map | No need: regional maps are a separate thing. |
+| Entries on both maps | One entry, with places on each map; a regional map can also have nodes of its own, where they are too fine for the world map. |
+| More detail on a regional map | Mountains and the rest more realistically sized, as the area is smaller, and more realistic detail; not new art. |
+| Regional maps of regional maps | No: one level is enough. |
+| "Specific buildings" | The layout of a single building, with a view for each level (floor). |
+| What a city map belongs to | Always a settlement entry; ruins too, if possible. |
+| A city map's surroundings | Its geography is taken from the map around it; the plants are not. |
+| Looks | Both looks (atlas and painterly), if possible. |
+| How many maps a world can hold | No limit, if possible: the largest workable size is to be found by testing. |
+
 ## Zooming without the blip or the blank (after the automated tests)
 
 Caleb's feedback: "zooming in the screen blips then loads everything, and zooming out the screen outside the zoomed in part is blank then suddenly appears." While the wheel turns, the last drawing is moved and scaled; the map is drawn again 260 ms after it stops (his earlier choice: not between notches). Recorded frame by frame on a generated map:
