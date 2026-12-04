@@ -239,20 +239,88 @@ export function beginIconFrame(ms = 40) {
   frameNo++;
 }
 
+/**
+ * Sprites this size and larger hold only the drawing (its extent, measured once at this size),
+ * not the whole padded frame: a drawing covers only 20 to 57% of its padded frame, and the rest
+ * cost memory and drawing time when zoomed far in.
+ */
+const TRIM_FROM = 128;
+/** Pixels kept round a drawing's measured extent. */
+const TRIM_MARGIN = 2;
+/** Where a drawing reaches, in units from its frame's top left corner, measured with room to spare all round. */
+const extents = new Map<string, { x0: number; y0: number; x1: number; y1: number } | null>();
+
+/** The usual room round a drawing's frame, in units. */
+const padOf = (f: { h: number }) => 0.16 * UNITS * Math.max(1, f.h);
+
+function extentOf(kind: IconKind, variant: number, style: IconStyle, look: IconLook) {
+  const key = `${style}|${kind}|${variant}|${look.dir ?? ''}`;
+  if (extents.has(key)) return extents.get(key)!;
+  const f = frameOf(kind, look);
+  const k = TRIM_FROM / UNITS;
+  // Far more room than any drawing needs (some reach past the usual room: the pool's ripples under a waterfall facing south).
+  const pad = 4 * padOf(f);
+  const cw = Math.ceil((UNITS * f.w + 2 * pad) * k);
+  const ch = Math.ceil((UNITS * f.h + 2 * pad) * k);
+  const s = paintSprite(kind, variant, style, TRIM_FROM, look, pad, 0, 0, cw, ch);
+  let x0 = cw;
+  let y0 = ch;
+  let x1 = -1;
+  let y1 = -1;
+  for (const c of [s.canvas, s.mask!]) {
+    const d = c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, cw, ch).data;
+    for (let y = 0; y < ch; y++)
+      for (let x = 0; x < cw; x++)
+        if (d[(y * cw + x) * 4 + 3]) {
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+  }
+  // A pixel to spare each way (a pixel here is several at the sizes trimmed).
+  const e = x1 < 0 ? null : { x0: (x0 - 1) / k - pad, y0: (y0 - 1) / k - pad, x1: (x1 + 2) / k - pad, y1: (y1 + 2) / k - pad };
+  extents.set(key, e);
+  return e;
+}
+
 function makeSprite(kind: IconKind, variant: number, style: IconStyle, level: number, look: IconLook): Sprite {
+  const f = frameOf(kind, look);
+  const pad = padOf(f);
+  const k = level / UNITS;
+  // The canvas is a part of the pixel grid whose pixel 0 is `pad` units up and left of the frame, the same grid for every
+  // size of layout: a trimmed sprite is exactly the matching part of the whole one, pixel for pixel.
+  let left = 0;
+  let top = 0;
+  let right = Math.max(1, Math.ceil((UNITS * f.w + 2 * pad) * k));
+  let bottom = Math.max(1, Math.ceil((UNITS * f.h + 2 * pad) * k));
+  const e = extentOf(kind, variant, style, look);
+  if (e) {
+    const el = Math.floor((pad + e.x0) * k) - TRIM_MARGIN;
+    const et = Math.floor((pad + e.y0) * k) - TRIM_MARGIN;
+    const er = Math.ceil((pad + e.x1) * k) + TRIM_MARGIN;
+    const eb = Math.ceil((pad + e.y1) * k) + TRIM_MARGIN;
+    if (level >= TRIM_FROM) [left, top, right, bottom] = [el, et, er, eb];
+    else {
+      // Smaller sprites (thicker lines for their size) keep the usual room, widened where a drawing reaches past it.
+      [left, top, right, bottom] = [Math.min(left, el), Math.min(top, et), Math.max(right, er), Math.max(bottom, eb)];
+    }
+  }
+  return paintSprite(kind, variant, style, level, look, pad, left, top, right - left, bottom - top);
+}
+
+/** Draws an icon at `level` pixels wide on a canvas covering pixels [left, left + cw) × [top, top + ch) of the grid whose pixel 0 is `pad` units up and left of its frame. */
+function paintSprite(kind: IconKind, variant: number, style: IconStyle, level: number, look: IconLook, pad: number, left: number, top: number, cw: number, ch: number): Sprite {
   const f = frameOf(kind, look);
   const W = UNITS * f.w;
   const H = UNITS * f.h;
-  const pad = 0.16 * UNITS * Math.max(1, f.h);
   const k = level / UNITS;
-  const cw = Math.max(1, Math.ceil((W + 2 * pad) * k));
-  const ch = Math.max(1, Math.ceil((H + 2 * pad) * k));
   const make = (colors: ArtColors | 'paint') => {
     const canvas = document.createElement('canvas');
     canvas.width = cw;
     canvas.height = ch;
     const ctx = canvas.getContext('2d')!;
-    ctx.setTransform(k, 0, 0, k, pad * k, pad * k);
+    ctx.setTransform(k, 0, 0, k, pad * k - left, pad * k - top);
     let c: SettlementColors = colors === 'paint' ? colorsFor(kind, style, look) : colors;
     if (colors === 'paint' && style === 'painterly' && (KINDS[kind].group === 'terrain' || kind === 'waterfall') && typeof c.fill === 'string') {
       // Painterly terrain: the fill fades out over the lowest part, toward the ground (for a cliff, toward the foot of its
@@ -273,7 +341,7 @@ function makeSprite(kind: IconKind, variant: number, style: IconStyle, level: nu
     drawArt(ctx, kind, variant, W, H, c, look);
     return canvas;
   };
-  return { canvas: make('paint'), mask: make(MASK_COLORS), ax: (pad + UNITS * f.ax) * k, ay: (pad + UNITS * f.ay) * k, w: level };
+  return { canvas: make('paint'), mask: make(MASK_COLORS), ax: (pad + UNITS * f.ax) * k - left, ay: (pad + UNITS * f.ay) * k - top, w: level };
 }
 
 const pixelsOf = (s: Sprite) => s.canvas.width * s.canvas.height * (s.mask ? 2 : 1);

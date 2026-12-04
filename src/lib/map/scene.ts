@@ -14,29 +14,59 @@ import { underTerrain } from './terrain';
 
 export { placedToPlacement };
 
+/** Back to front by ground point (a waterfall's point is its lip, so it goes by its foot). */
+const depth = (p: Placement) => (p.set === 'waterfall' ? p.y + p.size * 0.7 : p.y);
+
+/**
+ * The icons placed by hand as the map draws them, back to front, each with the icon it came from:
+ * worked out once for each list of them. A brush stroke changes the biomes' plants every frame
+ * but not these, and on a map with tens of thousands of plants put on by hand, sorting them all
+ * again every frame slowed the stroke down.
+ */
+const placedOrder = new WeakMap<PlacedIcon[], { list: Placement[]; from: PlacedIcon[] }>();
+function placedBackToFront(placed: PlacedIcon[]) {
+  let o = placedOrder.get(placed);
+  if (!o) {
+    const all = placed.map(placedToPlacement);
+    const order = all.map((_, i) => i).sort((a, b) => depth(all[a]) - depth(all[b]));
+    o = { list: order.map((i) => all[i]), from: order.map((i) => placed[i]) };
+    placedOrder.set(placed, o);
+  }
+  return o;
+}
+
 /**
  * Every icon the map draws, back to front: a biome's plants (kept off terrain icons placed
  * by hand, the rivers and the cliffs' faces), the waterfalls where rivers go over cliffs out of
  * sight (`falls`; the ones down a cliff's face are drawn with the cliff), and the icons placed
- * by hand. Used by the editor's map and by the preview of a generated map. (The cliffs
- * themselves are drawn before all of these.)
+ * by hand (those `keep` says to, when given). Used by the editor's map and by the preview of a
+ * generated map. (The cliffs themselves are drawn before all of these.)
  */
-export function mapIcons(g: Graph, land: Uint8Array, biome: Uint8Array, looks: (SlotLook | null)[], seed: number, placed: PlacedIcon[], hidden: ReadonlySet<string>, shapes: RiverShape[], cliffs: Cliff[], falls: AutoWaterfall[]): Placement[] {
-  const keepOff = underTerrain(g, placed);
+export function mapIcons(g: Graph, land: Uint8Array, biome: Uint8Array, looks: (SlotLook | null)[], seed: number, placed: PlacedIcon[], hidden: ReadonlySet<string>, shapes: RiverShape[], cliffs: Cliff[], falls: AutoWaterfall[], keep?: (p: PlacedIcon) => boolean): Placement[] {
+  const keepOff = underTerrain(g, keep ? placed.filter(keep) : placed);
   const wet = underRivers(g, shapes);
   const faces = underCliffs(g, cliffs);
   for (let c = 0; c < keepOff.length; c++) keepOff[c] |= wet[c] | faces[c];
-  const all: Placement[] = placeIcons(g, land, biome, looks, seed, keepOff, hidden);
+  const auto: Placement[] = placeIcons(g, land, biome, looks, seed, keepOff, hidden);
   for (const w of falls) {
     if (w.sheet || hidden.has(w.key)) continue;
     let h = 0;
     for (let i = 0; i < w.key.length; i++) h = (h * 31 + w.key.charCodeAt(i)) | 0;
-    all.push({ x: w.x, y: w.y, size: w.size, set: 'waterfall', variant: Math.abs(h) % variantsOf('waterfall'), angle: w.angle, auto: w.key });
+    auto.push({ x: w.x, y: w.y, size: w.size, set: 'waterfall', variant: Math.abs(h) % variantsOf('waterfall'), angle: w.angle, auto: w.key });
   }
-  for (const p of placed) all.push(placedToPlacement(p));
-  // Back to front by ground point (a waterfall's point is its lip, so it goes by its foot).
-  const depth = (p: Placement) => (p.set === 'waterfall' ? p.y + p.size * 0.7 : p.y);
-  all.sort((a, b) => depth(a) - depth(b));
+  auto.sort((a, b) => depth(a) - depth(b));
+  // The icons placed by hand, already in order, merged in; where two are level, the app's own go first, as one sort of
+  // everything (the app's own listed first) puts them.
+  const { list, from } = placedBackToFront(placed);
+  const all: Placement[] = [];
+  let i = 0;
+  for (let j = 0; j < list.length; j++) {
+    if (keep && !keep(from[j])) continue;
+    const d = depth(list[j]);
+    while (i < auto.length && depth(auto[i]) <= d) all.push(auto[i++]);
+    all.push(list[j]);
+  }
+  while (i < auto.length) all.push(auto[i++]);
   return all;
 }
 
