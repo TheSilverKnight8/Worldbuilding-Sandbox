@@ -31,6 +31,8 @@ const SIDES: Side[] = ['nation', 'culture', 'faction'];
 /** The strip at the right for entries not painted on the map, in pixels. */
 const STRIP = 200;
 const SETTLE_MS = 120;
+/** How long after the map's drawing or the window's size changes the picture of the whole map is drawn again. */
+const WHOLE_AFTER_MS = 400;
 /** The atlas's inks: lines and outlines, a selection, and the halo behind names. */
 const INK = '#3b2f22';
 const MARK = '#7c2f1d';
@@ -142,6 +144,13 @@ export function DiplomacyView({ world }: { world: WorldDoc }) {
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View | null>(null);
   const [drawn, setDrawn] = useState<View | null>(null);
+  /**
+   * A picture of the whole map, kept behind the canvas and shown while the canvas is moved and
+   * scaled, so zooming out or moving the web shows the map round the last drawing, not nothing
+   * (Caleb: as on the map). Its scale (CSS pixels to a map unit), and the map it is of.
+   */
+  const backdrop = useRef<HTMLCanvasElement>(null);
+  const [whole, setWhole] = useState<{ scale: number; graph: object } | null>(null);
   const [shownKinds, setShownKinds] = useState<Record<Side, boolean>>({ nation: true, culture: true, faction: true });
   const [shownTypes, setShownTypes] = useState<Record<StrandType, boolean>>(() => Object.fromEntries(STRAND_TYPES.map((t) => [t.value, true])) as Record<StrandType, boolean>);
   const [selected, setSelected] = useState<{ kind: 'marker' | 'strand'; id: string } | null>(null);
@@ -192,6 +201,35 @@ export function DiplomacyView({ world }: { world: WorldDoc }) {
     }, drawn ? SETTLE_MS : 0);
     return () => window.clearTimeout(t);
   }, [scene, view, size]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The picture of the whole map behind the canvas: drawn when the web opens, and again when the
+  // map's drawing or the window's size changes (the map is not edited here), in idle time.
+  useEffect(() => {
+    if (!scene || !size.w || !size.h) return;
+    let idle = 0;
+    const timer = window.setTimeout(() => {
+      // In idle time, or after another second at most (Chrome sometimes offers none for a long while).
+      idle = requestIdleCallback(
+        () => {
+          idle = 0;
+          const c = backdrop.current;
+          if (!c || !canvas.current) return;
+          const r = (renderer.current ??= new MapRenderer(canvas.current));
+          const g = scene.graph;
+          // The whole map fitted to the space left of the strip, at the screen's pixels (no more than 4,096 a side).
+          const dpr = window.devicePixelRatio || 1;
+          const scale = Math.min(Math.max(100, size.w - STRIP) / g.width, size.h / g.height, 4096 / dpr / g.width, 4096 / dpr / g.height);
+          r.drawWhole(c, scene, 'atlas', scale);
+          setWhole({ scale, graph: g });
+        },
+        { timeout: 1000 },
+      );
+    }, WHOLE_AFTER_MS);
+    return () => {
+      window.clearTimeout(timer);
+      if (idle) cancelIdleCallback(idle);
+    };
+  }, [scene, size.w, size.h]);
 
   // The markers: at the middle of their painted region, or in the strip.
   const middles = useMemo(() => {
@@ -382,6 +420,8 @@ export function DiplomacyView({ world }: { world: WorldDoc }) {
     const k = view.scale / drawn.scale;
     transform = `translate(${view.x - k * drawn.x}px, ${view.y - k * drawn.y}px) scale(${k})`;
   }
+  // Meanwhile, the picture of the whole map behind it shows round it (if it is of this map).
+  const showWhole = !!transform && !!whole && !!view && whole.graph === scene?.graph;
 
   const make = (type: StrandType) => {
     if (!pending) return;
@@ -412,6 +452,17 @@ export function DiplomacyView({ world }: { world: WorldDoc }) {
         onPointerCancel={onPointerUp}
         data-testid="diplomacy-web"
       >
+        <canvas
+          ref={backdrop}
+          className="pointer-events-none absolute top-0 left-0 origin-top-left"
+          data-testid="web-backdrop"
+          style={{
+            width: whole && map ? map.width * whole.scale : 0,
+            height: whole && map ? map.height * whole.scale : 0,
+            transform: whole && view ? `translate(${view.x}px, ${view.y}px) scale(${view.scale / whole.scale})` : undefined,
+            visibility: showWhole ? 'visible' : 'hidden',
+          }}
+        />
         <canvas ref={canvas} className="absolute inset-0 h-full w-full origin-top-left" style={{ transform }} />
         {/* Faded, so the web stands out. */}
         <div className="pointer-events-none absolute inset-0 bg-[#f3ead3]/55" />
