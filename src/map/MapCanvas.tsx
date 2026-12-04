@@ -477,6 +477,16 @@ export function MapCanvas(props: Props) {
   useImperativeHandle(handle, () => ({ fit, focus, scene: sceneNow }), [fit, focus, sceneNow]);
   useEffect(fit, [fit]);
   useEffect(() => onZoom(view.scale), [view.scale, onZoom]);
+  // Development only: lets automated tests turn map points into points on the screen.
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const w = window as unknown as Record<string, unknown>;
+    w.__wbView = () => {
+      const r = box.current?.getBoundingClientRect();
+      return r ? { ...viewRef.current, left: r.left, top: r.top } : null;
+    };
+    return () => void delete w.__wbView;
+  }, []);
 
   useEffect(() => {
     const ro = new ResizeObserver(() => drawSoon());

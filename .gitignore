@@ -9,3 +9,7 @@ dist-ssr
 *.log
 .vscode/*
 !.vscode/extensions.json
+
+# Automated tests
+/test-results/
+/playwright-report/
