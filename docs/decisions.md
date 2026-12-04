@@ -792,6 +792,17 @@ Caleb picked this from a list of things to set in place before bigger plans: bef
 | What shows | In place of the screen that failed: "Something went wrong in the entries" (or the map, the diplomacy web, the timeline, this page, the app), that the changes made so far are kept (the app saves them by itself, apart from the screens), the error's own words, and **Try again**, **Export** the world (when one is open) and **Back to worlds** (a fresh start of the Worlds page). Opening another page or entry tries the screen again. The problem is also written to the browser's console. |
 | Not covered | Errors outside drawing a screen (a button's action, a timer, the map's own drawing on its canvas) did not blank the app before and are not caught here; they show in the console. |
 
+## Getting the other look ready (after renaming worlds)
+
+Caleb picked the small speedups: the first painterly drawing (about 420 ms) quicker, and the fonts' unused alphabets out of the offline copy.
+
+| Item | Choice |
+| --- | --- |
+| The first drawing in the other look | While the map is shown in one look, the other is got ready while the browser is idle (`warm` in `src/lib/map/render.ts`), starting 0.4 s after drawing stops, never during a brush stroke: the painterly land colors (the field picture), and the drawing of every icon in view at the size the view shows it. It works in slices of about 10 ms (one large drawing can take about 25 ms), so a click or key press meanwhile is answered at once; on a generated map it took about 2 s, and it starts over when the view or the map changes. Nothing on the screen changes. The browser holds drawing back until a picture is first used, so these pictures are made to be painted at once. Measured here on generated maps: the first painterly drawing 430 ms before, 36 ms after; the first atlas drawing in a world that opens in the painterly look 253 ms before, 33 ms after. Switching before it is ready is no slower than before. |
+| The same picture | The land colors are painted in the same order whether all at once or in idle time (each color's polygons, 200 at a time), so both give exactly the same picture (checked pixel for pixel). Against the order before, the painterly map differs by at most 2 of 255 in a color, which cannot be seen. |
+| Memory | Drawings made ahead of need do not count as in use, so the drawings' budget can let them go; none are made once the budget is three quarters full, nor any larger than 256 pixels (at that zoom few icons are in view, and they are made as they are drawn). The painterly field picture is now kept while the atlas is shown too (two pixels to a map unit: up to 16 MB, for a square map). |
+| Font alphabets | Nothing changed. The offline copy already leaves out the fonts' Cyrillic, Greek and Vietnamese files (`globIgnores` in `vite.config.ts`); only about 5 KB more could be saved. The 200 KB given when the option was offered was wrong. |
+
 ## Land at the map's edges, and renaming worlds (after the map editing feedback)
 
 Caleb asked for map generation to be able to let land reach the edges, like Nortantis, and for worlds to be renamed if they could not be (they could not). His answers:
