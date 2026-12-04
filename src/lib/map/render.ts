@@ -1,8 +1,8 @@
 import { NO_BIOME_COLOR, type SlotLook } from './biomes';
-import { addCell, cellShapes } from './cells';
+import { addCell, cellShapes, type CellShapes } from './cells';
 import type { Coast } from './coast';
 import type { Graph } from './graph';
-import { beginIconFrame, iconSprite, minPixels, placementLook, type IconStyle, type Placement } from './icons';
+import { beginIconFrame, flush, iconSprite, minPixels, placementLook, warmSprite, type IconStyle, type Placement } from './icons';
 import type { NoisyEdges } from './noisy';
 import type { RiverShape } from './rivers';
 import { HATCH_TIERS, type CliffDrawing } from './cliffs';
@@ -91,6 +91,66 @@ export const PAINTERLY = {
 
 /** The painterly land colors, one per cell, kept in a picture that is repainted only where land or biomes change. */
 const FIELD_PER_UNIT = 2;
+/** How long drawing must have paused before the look not shown is got ready in idle time. */
+const WARM_AFTER_MS = 400;
+/** The longest stretch of getting ready at a time, in milliseconds. */
+const WARM_SLICE_MS = 10;
+
+const looksKeyOf = (scene: Scene) => scene.looks.map((l) => (l ? l.color : '')).join(',');
+
+/** A cell's color in the field picture: land in its biome's color; water next to land takes that land's color, so blending never pulls a pale fringe into the coast. */
+function fieldColor(g: Graph, looks: (SlotLook | null)[], land: Uint8Array, biome: Uint8Array) {
+  return (c: number) => {
+    if (land[c]) return looks[biome[c]]?.color ?? NO_BIOME_COLOR;
+    for (let k = g.cellEdgeStart[c]; k < g.cellEdgeStart[c + 1]; k++) {
+      const e = g.cellEdges[k];
+      const n = g.edges[e * 4 + 2] === c ? g.edges[e * 4 + 3] : g.edges[e * 4 + 2];
+      if (n >= 0 && land[n]) return looks[biome[n]]?.color ?? NO_BIOME_COLOR;
+    }
+    return NO_BIOME_COLOR;
+  };
+}
+
+/** How many cells of one color the field picture is painted with at a time. */
+const FIELD_BATCH = 200;
+
+/**
+ * The full paint of the field picture, in the order it is painted: each color's cells (in the
+ * order the colors first appear), a few hundred at a time. Painting it all at once and painting
+ * it in idle time go through the same batches, so both give exactly the same picture.
+ */
+function fieldBatches(g: Graph, colorOf: (c: number) => string) {
+  const groups = new Map<string, number[]>();
+  for (let c = 0; c < g.cellCount; c++) {
+    const color = colorOf(c);
+    if (color === NO_BIOME_COLOR) continue;
+    let cells = groups.get(color);
+    if (!cells) groups.set(color, (cells = []));
+    cells.push(c);
+  }
+  const out: { color: string; cells: number[] }[] = [];
+  for (const [color, cells] of groups) for (let i = 0; i < cells.length; i += FIELD_BATCH) out.push({ color, cells: cells.slice(i, i + FIELD_BATCH) });
+  return out;
+}
+
+/** Paints cells in their colors on the field picture (set to draw in map units). */
+function paintField(f: CanvasRenderingContext2D, shapes: CellShapes, cells: Iterable<number>, colorOf: (c: number) => string) {
+  const paths = new Map<string, Path2D>();
+  for (const c of cells) {
+    const color = colorOf(c);
+    let p = paths.get(color);
+    if (!p) paths.set(color, (p = new Path2D()));
+    addCell(p, shapes, c);
+  }
+  for (const [color, p] of paths) {
+    f.fillStyle = color;
+    f.fill(p);
+    // A hairline of the same color closes tiny gaps between neighboring cells.
+    f.strokeStyle = color;
+    f.lineWidth = 0.6;
+    f.stroke(p);
+  }
+}
 
 /** Everything the renderer needs to draw a map. */
 export interface Scene {
@@ -383,6 +443,27 @@ export class MapRenderer {
     ctx.stroke(shore);
   }
 
+  /** Whether the field picture was fully painted for this graph, these colors and this size (it may still lack cells changed since). */
+  private fieldCurrent(scene: Scene) {
+    const g = scene.graph;
+    const st = this.fieldState;
+    return !!st && st.graph === g && st.looksKey === looksKeyOf(scene) && this.field.width === Math.ceil(g.width * FIELD_PER_UNIT) && this.field.height === Math.ceil(g.height * FIELD_PER_UNIT);
+  }
+
+  /** Clears the field picture for a full paint (stopping one being done in idle time), set to draw in map units. */
+  private startField(g: Graph) {
+    this.fieldGen++;
+    this.fieldState = null;
+    this.field.width = Math.ceil(g.width * FIELD_PER_UNIT);
+    this.field.height = Math.ceil(g.height * FIELD_PER_UNIT);
+    const f = this.field.getContext('2d')!;
+    f.setTransform(1, 0, 0, 1, 0, 0);
+    f.fillStyle = NO_BIOME_COLOR;
+    f.fillRect(0, 0, this.field.width, this.field.height);
+    f.setTransform(FIELD_PER_UNIT, 0, 0, FIELD_PER_UNIT, 0, 0);
+    return f;
+  }
+
   /**
    * Keeps the field picture (each cell in its painterly color) up to date. After the first
    * full paint, only cells whose land or biome changed are repainted, with their
@@ -390,53 +471,15 @@ export class MapRenderer {
    */
   private updateField(scene: Scene) {
     const g = scene.graph;
-    const fw = Math.ceil(g.width * FIELD_PER_UNIT);
-    const fh = Math.ceil(g.height * FIELD_PER_UNIT);
-    const looksKey = scene.looks.map((l) => (l ? l.color : '')).join(',');
-    const f = this.field.getContext('2d')!;
     const shapes = cellShapes(g);
-    const st = this.fieldState;
-    const full = !st || st.graph !== g || st.looksKey !== looksKey || this.field.width !== fw || this.field.height !== fh;
-    /** A cell's color: land in its biome's color; water next to land takes that land's color, so blending never pulls a pale fringe into the coast. */
-    const colorOf = (c: number) => {
-      if (scene.land[c]) return scene.looks[scene.biome[c]]?.color ?? NO_BIOME_COLOR;
-      for (let k = g.cellEdgeStart[c]; k < g.cellEdgeStart[c + 1]; k++) {
-        const e = g.cellEdges[k];
-        const n = g.edges[e * 4 + 2] === c ? g.edges[e * 4 + 3] : g.edges[e * 4 + 2];
-        if (n >= 0 && scene.land[n]) return scene.looks[scene.biome[n]]?.color ?? NO_BIOME_COLOR;
-      }
-      return NO_BIOME_COLOR;
-    };
-    const paint = (cells: Iterable<number>) => {
-      const paths = new Map<string, Path2D>();
-      for (const c of cells) {
-        const color = colorOf(c);
-        let p = paths.get(color);
-        if (!p) paths.set(color, (p = new Path2D()));
-        addCell(p, shapes, c);
-      }
-      for (const [color, p] of paths) {
-        f.fillStyle = color;
-        f.fill(p);
-        // A hairline of the same color closes tiny gaps between neighboring cells.
-        f.strokeStyle = color;
-        f.lineWidth = 0.6;
-        f.stroke(p);
-      }
-    };
-    if (full) {
-      this.field.width = fw;
-      this.field.height = fh;
-      f.setTransform(1, 0, 0, 1, 0, 0);
-      f.fillStyle = NO_BIOME_COLOR;
-      f.fillRect(0, 0, fw, fh);
-      f.setTransform(FIELD_PER_UNIT, 0, 0, FIELD_PER_UNIT, 0, 0);
-      const all: number[] = [];
-      for (let c = 0; c < g.cellCount; c++) if (colorOf(c) !== NO_BIOME_COLOR) all.push(c);
-      paint(all);
-      this.fieldState = { graph: g, looksKey, land: scene.land.slice(), biome: scene.biome.slice() };
+    const colorOf = fieldColor(g, scene.looks, scene.land, scene.biome);
+    if (!this.fieldCurrent(scene)) {
+      const f = this.startField(g);
+      for (const b of fieldBatches(g, colorOf)) paintField(f, shapes, b.cells, () => b.color);
+      this.fieldState = { graph: g, looksKey: looksKeyOf(scene), land: scene.land.slice(), biome: scene.biome.slice() };
       return;
     }
+    const st = this.fieldState!;
     const affected = new Set<number>();
     for (let c = 0; c < g.cellCount; c++) {
       if (st.land[c] === scene.land[c] && st.biome[c] === scene.biome[c]) continue;
@@ -450,9 +493,109 @@ export class MapRenderer {
       }
     }
     if (affected.size) {
+      const f = this.field.getContext('2d')!;
       f.setTransform(FIELD_PER_UNIT, 0, 0, FIELD_PER_UNIT, 0, 0);
-      paint(affected);
+      paintField(f, shapes, affected, colorOf);
     }
+  }
+
+  // ---------------------------------------------------------------- getting ready in idle time
+
+  /** Counts full paints of the field picture, so one being done in idle time stops when a drawing paints it first. */
+  private fieldGen = 0;
+  /** What is left to get ready: each step does a little and says whether it is finished. */
+  private warmSteps: ((d: IdleDeadline) => boolean)[] = [];
+  private warmTimer = 0;
+  private warmIdle = 0;
+
+  /**
+   * Gets ready, while the browser is idle, for drawing this view in look `style` (the look not
+   * shown): the painterly land colors, and every visible icon's drawing at the size this view
+   * shows it. Switching looks then draws about as quickly as any other drawing (Caleb: the first
+   * painterly drawing took 420 ms). Starts once drawing has paused; asking again replaces what
+   * was asked before. Nothing on the screen changes.
+   */
+  warm(view: View, scene: Scene, style: MapStyle) {
+    this.stopWarm();
+    this.warmTimer = window.setTimeout(() => {
+      this.warmTimer = 0;
+      const steps: ((d: IdleDeadline) => boolean)[] = [];
+      if (style === 'painterly') steps.push(this.warmField(scene));
+      steps.push(this.warmIcons(view, scene, style));
+      this.warmSteps = steps;
+      const step = (idle: IdleDeadline) => {
+        this.warmIdle = 0;
+        // A short slice of the idle time, so a click or key press meanwhile is answered at once.
+        const ends = performance.now() + WARM_SLICE_MS;
+        const d = { timeRemaining: () => Math.min(idle.timeRemaining(), ends - performance.now()) } as IdleDeadline;
+        while (this.warmSteps.length && d.timeRemaining() > 0) if (this.warmSteps[0](d)) this.warmSteps.shift();
+        if (this.warmSteps.length) this.warmIdle = requestIdleCallback(step);
+      };
+      this.warmIdle = requestIdleCallback(step);
+    }, WARM_AFTER_MS);
+  }
+
+  /** Stops getting ready (a new view, or the map closed). */
+  stopWarm() {
+    window.clearTimeout(this.warmTimer);
+    if (this.warmIdle) cancelIdleCallback(this.warmIdle);
+    this.warmTimer = this.warmIdle = 0;
+    this.warmSteps = [];
+  }
+
+  /** The field picture, painted a part at a time from the map as it is now (changes made meanwhile are painted by the next drawing). */
+  private warmField(scene: Scene) {
+    if (this.fieldCurrent(scene))
+      return () => {
+        this.updateField(scene);
+        flush(this.field);
+        return true;
+      };
+    const g = scene.graph;
+    const shapes = cellShapes(g);
+    const land = scene.land.slice();
+    const biome = scene.biome.slice();
+    const looksKey = looksKeyOf(scene);
+    let batches: { color: string; cells: number[] }[] | null = null;
+    let gen = -1;
+    let i = 0;
+    return (d: IdleDeadline) => {
+      if (!batches) {
+        batches = fieldBatches(g, fieldColor(g, scene.looks, land, biome));
+        this.startField(g);
+        gen = this.fieldGen;
+      }
+      // A drawing in the painterly look painted it in full first.
+      if (gen !== this.fieldGen) return true;
+      // A batch at a time, painted at once (not held back), until the slice is used up.
+      const f = this.field.getContext('2d')!;
+      do {
+        const b = batches[i++];
+        paintField(f, shapes, b.cells, () => b.color);
+        flush(this.field);
+      } while (i < batches.length && d.timeRemaining() > 0);
+      if (i < batches.length) return false;
+      this.fieldState = { graph: g, looksKey, land, biome };
+      return true;
+    };
+  }
+
+  /** The drawings of the icons in view, at the sizes this view shows them. */
+  private warmIcons(view: View, scene: Scene, style: MapStyle) {
+    const dpr = window.devicePixelRatio || 1;
+    const todo: { p: Placement; px: number }[] = [];
+    for (const p of scene.icons) {
+      const px = this.onScreen(p, view, dpr, 0);
+      if (px !== null) todo.push({ p, px });
+    }
+    let i = 0;
+    return (d: IdleDeadline) => {
+      while (i < todo.length && d.timeRemaining() > 0) {
+        const { p, px } = todo[i++];
+        if (warmSprite(p.set, p.variant, style, px, placementLook(p)) === 'full') return true;
+      }
+      return i >= todo.length;
+    };
   }
 
   /** The elevation overlay: land tinted by height (softly blended), with contour lines along cell edges. */
@@ -955,18 +1098,26 @@ export class MapRenderer {
 
   /** Where an icon's sprite goes on the screen, in pixels; null when it is too small to draw at this zoom, off the screen, or not made yet. */
   private stamp(p: Placement, view: View, dpr: number, style: MapStyle, smallest: number) {
+    const px = this.onScreen(p, view, dpr, smallest);
+    if (px === null) return null;
+    const sp = iconSprite(p.set, p.variant, style, px, placementLook(p));
+    if (!sp) return null;
     const s = view.scale * dpr;
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
+    const x = view.x * dpr + p.x * s;
+    const y = view.y * dpr + p.y * s;
+    const k = px / sp.w;
+    return { sp, px, left: x - sp.ax * k, top: y - sp.ay * k, w: sp.canvas.width * k, h: sp.canvas.height * k };
+  }
+
+  /** An icon's width on the screen in pixels; null when it is too small to draw at this zoom, or off the screen. */
+  private onScreen(p: Placement, view: View, dpr: number, smallest: number) {
+    const s = view.scale * dpr;
     const px = p.size * s;
     if (px < Math.max(minPixels(p.set), smallest) * dpr) return null;
     const x = view.x * dpr + p.x * s;
     const y = view.y * dpr + p.y * s;
-    if (x < -px * 1.3 || y < -px * 1.2 || x > cw + px * 1.3 || y > ch + px * 1.6) return null;
-    const sp = iconSprite(p.set, p.variant, style, px, placementLook(p));
-    if (!sp) return null;
-    const k = px / sp.w;
-    return { sp, px, left: x - sp.ax * k, top: y - sp.ay * k, w: sp.canvas.width * k, h: sp.canvas.height * k };
+    if (x < -px * 1.3 || y < -px * 1.2 || x > this.canvas.width + px * 1.3 || y > this.canvas.height + px * 1.6) return null;
+    return px;
   }
 
   /**

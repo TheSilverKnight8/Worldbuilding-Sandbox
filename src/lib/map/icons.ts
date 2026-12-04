@@ -292,6 +292,11 @@ function store(key: string, s: Sprite) {
   }
 }
 
+/** The sprite size made for an icon `px` pixels wide. */
+const levelFor = (px: number) => LEVELS.find((l) => l >= px) ?? LEVELS[LEVELS.length - 1];
+/** What tells one drawing from another in the cache, without its size. */
+const baseKey = (kind: IconKind, variant: number, style: IconStyle, look: IconLook) => `${style}|${kind}|${variant}|${look.dir ?? ''}|${style === 'painterly' ? (look.roof ?? '') : ''}`;
+
 function runPending() {
   const until = performance.now() + 25;
   for (const [key, make] of pending) {
@@ -309,8 +314,8 @@ function runPending() {
  * nothing) stands in, and the right one is made in the background. `now` always makes it.
  */
 export function iconSprite(kind: IconKind, variant: number, style: IconStyle, px: number, look: IconLook = {}, now = false): Sprite | null {
-  const level = LEVELS.find((l) => l >= px) ?? LEVELS[LEVELS.length - 1];
-  const base = `${style}|${kind}|${variant}|${look.dir ?? ''}|${style === 'painterly' ? (look.roof ?? '') : ''}`;
+  const level = levelFor(px);
+  const base = baseKey(kind, variant, style, look);
   const key = `${base}|${level}`;
   const hit = cache.get(key);
   if (hit) {
@@ -347,6 +352,43 @@ export function iconSprite(kind: IconKind, variant: number, style: IconStyle, px
   const s = makeSprite(kind, variant, style, small, look);
   store(sk, s);
   return s;
+}
+
+/** The largest sprites made ahead of need: bigger ones take long enough to make that they would hold up the page. */
+const WARM_LARGEST = 256;
+/** Sprites are made ahead of need only while the cache is under this share of its budget. */
+const WARM_SHARE = 0.75;
+const sink = document.createElement('canvas');
+
+/**
+ * Has the browser actually paint a canvas now: it holds drawing commands back until the canvas
+ * is first used, so a picture made ahead of need would otherwise still cost its painting time
+ * when it is first drawn.
+ */
+export function flush(canvas: HTMLCanvasElement) {
+  sink.width = 1;
+  sink.getContext('2d')!.drawImage(canvas, 0, 0, 1, 1);
+  // Resetting the size lets go of the command (and the picture it holds).
+  sink.width = 1;
+}
+
+/**
+ * Makes an icon's sprite ahead of need, in idle time (the look not shown, so switching looks is
+ * quick): no stand-in, and not counted as in use, so the budget can let it go first. 'full' when
+ * the cache is near its budget and no more should be made.
+ */
+export function warmSprite(kind: IconKind, variant: number, style: IconStyle, px: number, look: IconLook = {}): 'had' | 'made' | 'full' {
+  const level = levelFor(px);
+  if (level > WARM_LARGEST) return 'had';
+  const key = `${baseKey(kind, variant, style, look)}|${level}`;
+  if (cache.has(key)) return 'had';
+  if (cachedPixels > BUDGET * WARM_SHARE) return 'full';
+  const s = makeSprite(kind, variant, style, level, look);
+  flush(s.canvas);
+  if (s.mask) flush(s.mask);
+  store(key, s);
+  usedIn.set(key, -Infinity);
+  return 'made';
 }
 
 /** Icon outlines at a small size, for asking whether a point is on a drawing (roads under mountains). */

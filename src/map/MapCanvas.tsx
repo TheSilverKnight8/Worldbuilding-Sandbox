@@ -344,7 +344,11 @@ export function MapCanvas(props: Props) {
     const scene = currentScene();
     if (!scene) return;
     const v = viewRef.current;
-    r.draw(v, scene, live.current.style, painting.current);
+    const style = live.current.style;
+    r.draw(v, scene, style, painting.current);
+    // The look not shown is got ready in idle time once drawing pauses, so switching looks is quick (not during a stroke).
+    if (painting.current) r.stopWarm();
+    else r.warm(v, scene, style === 'atlas' ? 'painterly' : 'atlas');
     setDrawn(v);
   }, [currentScene]);
 
@@ -393,6 +397,7 @@ export function MapCanvas(props: Props) {
       cancelAnimationFrame(frame.current);
       frame.current = 0;
       window.clearTimeout(settle.current);
+      renderer.current?.stopWarm();
       renderer.current = null;
     };
   }, [painter, drawSoon]);
