@@ -4,7 +4,7 @@ import { BookOpen, Eraser, Plus } from 'lucide-react';
 import { alertDialog } from '../components/dialogs';
 import { Button, Input, Segmented, cx } from '../components/ui';
 import { territory } from '../lib/map/regions';
-import { addEntry, getMap, getMapVersion, updateEntry } from '../lib/store';
+import { addEntry, getMap, getMapVersion, shownMapInfo, updateEntry } from '../lib/store';
 import { colorOf } from '../lib/world/colors';
 import { KIND_LABEL, KIND_PLURAL, formatNumber } from '../lib/world/entries';
 import type { RegionLayer, WorldDoc } from '../lib/world/types';
@@ -29,7 +29,7 @@ export function RegionsPanel({ world, layer, onLayer, selected, onSelect }: Prop
         .sort((a, b) => (a.name || '').localeCompare(b.name || '') || a.id.localeCompare(b.id)),
     [world.records, layer],
   );
-  const area = (id: string) => territory(world, getMap(), layer, id) ?? 0;
+  const area = (id: string) => territory(shownMapInfo(world), getMap(), layer, id) ?? 0;
   void version;
   const add = () => {
     const r = addEntry(layer, name.trim() || undefined);

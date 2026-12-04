@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useLocation, useNavigate } from 'react-router';
 import { Flag, Hand, Layers, Maximize, PaintBucket, Paintbrush, Redo2, Route, Undo2 } from 'lucide-react';
 import { Input, Kbd, Segmented, Select, cx } from '../components/ui';
-import { addEntry, emitMap, getMap, getMapVersion, getState, mapEdited, regionSlotFor, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts } from '../lib/store';
+import { addEntry, emitMap, getMap, getMapVersion, getState, mapEdited, regionSlotFor, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts, shownMapInfo } from '../lib/store';
 import { defaultDecorationSize } from '../lib/map/decorations';
 import { DecorationsPanel, type DecoSettings } from './DecorationsPanel';
 import { NoisyEdges } from '../lib/map/noisy';
@@ -32,6 +32,7 @@ import { BiomePanel } from './BiomePanel';
 import { IconsPanel, type IconSettings } from './IconsPanel';
 import { CliffsPanel } from './CliffsPanel';
 import { ExportMenu } from './ExportMenu';
+import { MapList } from './MapList';
 import { MapCanvas, type CliffTool, type DecoTool, type Erased, type Hover, type IconTool, type MapCanvasHandle, type RiverTool, type RoadTool, type StrokePhase, type TextTool, type Tool } from './MapCanvas';
 import { RiversPanel } from './RiversPanel';
 
@@ -65,7 +66,7 @@ const kmShort = (n: number) => (n >= 10 ? `${Math.round(n).toLocaleString()} km`
  */
 function drownIcons(cells: number[]): CustomStep | null {
   const open = getState().open;
-  const m = open.kind === 'ready' ? open.world.map : null;
+  const m = open.kind === 'ready' ? shownMapInfo(open.world) : null;
   const data = getMap();
   if (!m || !data) return null;
   const gone = new Set(cells);
@@ -307,7 +308,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
     (cells: number[], phase: StrokePhase) => {
       const data = getMap();
       const open = getState().open;
-      const now = open.kind === 'ready' ? open.world.map?.icons : undefined;
+      const now = open.kind === 'ready' ? shownMapInfo(open.world)?.icons : undefined;
       if (!data || !now) return;
       if (phase === 'start') iconStroke.current = { before: now, icons: now, taken: new Set(now.map((i) => iconCell(graph, i))) };
       const st = iconStroke.current;
@@ -338,7 +339,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   const erase = useCallback(
     (hit: Erased, phase: StrokePhase) => {
       const open = getState().open;
-      const m = open.kind === 'ready' ? open.world.map : null;
+      const m = open.kind === 'ready' ? shownMapInfo(open.world) : null;
       if (!m) return;
       if (phase === 'start') {
         const { icons, hiddenAuto, rivers, cliffs, roads, texts, decorations } = m;
@@ -353,7 +354,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
         if (!st.took) return;
         // What is left, as it is now, to redo the stroke.
         const after = getState().open;
-        const a = after.kind === 'ready' ? after.world.map : null;
+        const a = after.kind === 'ready' ? shownMapInfo(after.world) : null;
         if (!a) return;
         const { icons, hiddenAuto, rivers, cliffs, roads, texts, decorations } = a;
         const redo =
@@ -1085,6 +1086,8 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
             onIconBrush={brushIcons}
             onErase={erase}
           />
+          {/* The world's maps, over the map's top-left corner. */}
+          <MapList world={world} />
           {/* How the map is shown, over its top-right corner. */}
           <div className="absolute right-3 top-3 flex items-center gap-1.5 rounded-xl border border-line bg-surface/95 p-1 shadow-card">
             <div className="relative">

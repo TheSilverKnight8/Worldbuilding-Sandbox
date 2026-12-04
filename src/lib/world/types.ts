@@ -111,6 +111,26 @@ export interface MapInfo {
   decorations: Decoration[];
   /** Region overlays (Stage 9), painted by hand on land: one for nations, one for cultures, one for factions. */
   regions: Record<RegionLayer, RegionOverlay>;
+  /**
+   * Regional maps only (format 14): blob ID of the mountain areas, one byte per cell (1 = mountain),
+   * painted by hand and drawn as ranges (Caleb, after the FE7 and FE8 maps). The world map has none.
+   */
+  mountainBlob?: string;
+}
+
+/**
+ * A regional map (format 14, Caleb): a zoomed-in area of the world map, made from it once and then
+ * a map of its own (later changes to the world map do not reach it). It has its own polygons and
+ * everything on them; entries are the world's, shared by every map.
+ */
+export interface RegionalMap {
+  id: string;
+  name: string;
+  /** ISO timestamp. */
+  createdAt: string;
+  /** The box on the world map it was made from, in the world map's units: for reference only. */
+  from: { x: number; y: number; width: number; height: number };
+  map: MapInfo;
 }
 
 /** The region overlays (Caleb: each on its own). */
@@ -280,8 +300,10 @@ export interface WorldDoc {
   createdAt: string;
   updatedAt: string;
   records: Record<string, WorldRecord>;
-  /** null until the map is set up. */
+  /** The world map: null until it is set up. */
   map: MapInfo | null;
+  /** Regional maps (format 14), in the order they were made. */
+  regionalMaps: RegionalMap[];
 }
 
 /** What the world list on Home needs, kept apart so Home does not load whole worlds. */

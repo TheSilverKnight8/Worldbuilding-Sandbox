@@ -1,4 +1,4 @@
-import type { RegionLayer, WorldDoc } from '../world/types';
+import type { MapInfo, RegionLayer } from '../world/types';
 import { cellShapes } from './cells';
 import type { Graph } from './graph';
 import type { NoisyEdges } from './noisy';
@@ -133,9 +133,8 @@ export function cellAreas(g: Graph): Float64Array {
   return a;
 }
 
-/** The land painted for an entry in an overlay, in km² (shown, not stored). Null if the world has no map. */
-export function territory(doc: WorldDoc, data: { graph: Graph; land: Uint8Array; regions: Record<RegionLayer, Uint16Array> } | null, layer: RegionLayer, entryId: string): number | null {
-  const map = doc.map;
+/** The land painted for an entry in one map's overlay, in km² (shown, not stored). Null if there is no such map. */
+export function territory(map: MapInfo | null, data: { graph: Graph; land: Uint8Array; regions: Record<RegionLayer, Uint16Array> } | null, layer: RegionLayer, entryId: string): number | null {
   if (!map || !data) return null;
   const slot = map.regions[layer].slots.indexOf(entryId);
   if (slot <= 0) return 0;

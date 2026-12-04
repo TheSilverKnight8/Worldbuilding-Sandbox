@@ -7,7 +7,8 @@ import { ButtonLink, Spinner, cx } from '../components/ui';
 const EntriesView = lazy(() => import('../entries/EntriesView').then((m) => ({ default: m.EntriesView })));
 const DiplomacyView = lazy(() => import('../diplomacy/DiplomacyView').then((m) => ({ default: m.DiplomacyView })));
 const TimelineView = lazy(() => import('../timeline/TimelineView').then((m) => ({ default: m.TimelineView })));
-import { closeWorld, dismissNotice, getMap, openWorld, useApp } from '../lib/store';
+import { closeWorld, dismissNotice, getMap, openWorld, shownMapInfo, useApp } from '../lib/store';
+import { WORLD_MAP } from '../lib/world/maps';
 import { MapEditor } from '../map/MapEditor';
 import { MapSetup } from '../map/MapSetup';
 
@@ -19,6 +20,8 @@ export function WorldPage() {
   const entryId = view === 'entries' ? (parts[1] ?? null) : null;
   const open = useApp((s) => s.open);
   const notice = useApp((s) => s.notice);
+  // The map shown: the world map or one of its regional maps (format 14). Its editor starts afresh for each map.
+  const mapKey = useApp((s) => s.mapKey);
 
   useEffect(() => {
     void openWorld(id);
@@ -27,14 +30,18 @@ export function WorldPage() {
   useEffect(() => () => void closeWorld(), []);
 
   if (open.kind === 'ready' && open.world.id === id) {
-    const map = open.world.map;
+    const map = shownMapInfo(open.world);
     const data = getMap();
     return (
       <div className="relative h-full">
         {/* The map stays as it was (view, tools, undo) while the entries are shown. */}
         {/* Each view has its own crash safety: one failing leaves the others (and the map's view and undo history) as they were. */}
         <div className={cx('h-full', view !== 'map' && 'hidden')}>
-          <ScreenError what="the map">{map && data ? <MapEditor world={open.world} map={map} graph={data.graph} active={view === 'map'} /> : view === 'map' && <MapSetup />}</ScreenError>
+          <ScreenError what="the map" resetKey={mapKey}>{map && data ? (
+            <MapEditor key={mapKey} world={open.world} map={map} graph={data.graph} active={view === 'map'} />
+          ) : (
+            view === 'map' && mapKey === WORLD_MAP && !open.world.map && <MapSetup />
+          )}</ScreenError>
         </div>
         {view === 'entries' && (
           <Suspense
