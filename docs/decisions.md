@@ -773,6 +773,18 @@ Caleb asked for the diplomacy web and the timeline to be in the atlas style too.
 | The line | Ages as bands with a thin inner rule and names in small capitals; the line a double rule; dates in Garamond; events as ink dots and bars, founding dates as brown diamonds and in italic; the selected one in red-brown. Fit leaves room at the right for the last names. |
 | The list | A ledger: dates in brown, names in Garamond; each age a section under a double rule, its name in small capitals, its dates and count on the right; the selected row washed red-brown with a mark at its left. |
 
+## Automated tests in the repository (after renaming worlds)
+
+Caleb picked tests in the repository, with a check on GitHub.
+
+| Item | Choice |
+| --- | --- |
+| Runner | Playwright's test runner (`@playwright/test`, pinned to 1.63.0, the version whose Chrome the cloud sessions have), `playwright.config.ts`. It starts the development server itself; each test gets a fresh browser profile (its own empty storage), at 1,600 × 950 (Chrome on a computer). `npm test`. |
+| What is tested | 21 tests in `tests/`: worlds (making, renaming from the header and the empty name refused, the limit of three for making and importing, deleting after asking, export and import giving back the same world: records, icons, rivers, land); the map (land painted, undone and redone with the buttons and keys, still there after a reload; water over an icon taking it away and undo bringing both back; both looks drawn and every view opened with no errors; every mode and zooming far in with no errors; the map image at 2,000 pixels and the heightmap); icons (a settlement one per polygon, clicking again giving another drawing; the plant brush's density; the erase brush and its undo); entries (made from New entry, written and searched; stored free write never run as code; deleting one taking its links off the map); the diplomacy web, the timeline's ages, names from a language's rules; and the file format (worlds from every version read and brought forward, version 2's grid map dropped, a version 3 map given everything added since; files that are not world files or come from a newer version refused with a reason). |
+| Looking inside | Through the screens first; what they cannot show is read from `window.__wb` (the store and database, development only, as before) and a new `window.__wbView` (the map's view, development only, in `src/map/MapCanvas.tsx`) to turn map points into points on the screen. The mode is picked from the mode buttons or a Mode dropdown, whichever the map has. |
+| On GitHub | `.github/workflows/check.yml` runs the type check, the build and the tests on every push to a branch other than `main`; `deploy.yml` runs the same check first and publishes only if it passes. In CI a failed test is tried once more before it counts. |
+| Not tested | The look of the drawings (checked by eye and with the one-off pixel comparisons written down above); speed (this machine draws without a graphics card). |
+
 ## Land at the map's edges, and renaming worlds (after the map editing feedback)
 
 Caleb asked for map generation to be able to let land reach the edges, like Nortantis, and for worlds to be renamed if they could not be (they could not). His answers:

@@ -69,11 +69,20 @@ npm run dev
 
 Open the address it prints (usually http://localhost:5173) in Chrome.
 
+### Automated tests
+
+```bash
+npx playwright install chromium   # once: the browser the tests use
+npm test
+```
+
+The tests in [`tests/`](tests) start the app themselves and work it in Chrome as you would (worlds, the map and its tools, entries, the diplomacy web, the timeline, names, file formats, export), each in a fresh browser profile, so your own worlds are never touched. On GitHub they run on every push ([`.github/workflows/check.yml`](.github/workflows/check.yml)), and a push to `main` is published only when they pass.
+
 ## Put it online (GitHub Pages)
 
 1. The repository must be **public** (Pages is free for public repositories). Only the code is public; your worlds stay in your browser.
 2. **Settings > Pages > Build and deployment > Source**: choose **GitHub Actions**.
-3. Push to `main`. [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) builds and publishes the app to `https://<your-username>.github.io/<repo-name>/`.
+3. Push to `main`. [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) checks the app (type check, build, automated tests), then builds and publishes it to `https://<your-username>.github.io/<repo-name>/`.
 
 To install it: open the site in Chrome and use the install button in the address bar.
 
@@ -97,6 +106,7 @@ src/
   components/    app frame, dialogs, shared pieces
   graphics/      app icon, Croswell Industries logo
 docs/            the builder's decisions
+tests/           the automated tests (Playwright)
 ```
 
 Built with React, TypeScript, Vite, Tailwind CSS, vite-plugin-pwa and d3-delaunay (for the polygons). Headings use Norwester by Jamie Wilson (SIL Open Font License, `src/assets/fonts/`). Map text uses Cinzel Decorative, Cinzel, IM Fell English and IM Fell English SC (SIL Open Font License, from the `@fontsource` packages).
