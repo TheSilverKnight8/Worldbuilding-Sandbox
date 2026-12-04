@@ -430,7 +430,7 @@ function layerBlobs(worldId: string, info: MapInfo, data: MapData): WorldBlob[] 
 }
 
 /** 'land': cells changed land or water. 'biome': cells changed biome. 'elevation': the painted elevation changed. 'regions': cells changed region. 'all': a different map (opened, set up, closed) or a biome deleted. */
-export type MapChange = 'land' | 'biome' | 'elevation' | 'regions' | 'all';
+export type MapChange = 'land' | 'biome' | 'elevation' | 'regions' | 'mountains' | 'all';
 type MapListener = (change: MapChange) => void;
 const mapListeners = new Set<MapListener>();
 

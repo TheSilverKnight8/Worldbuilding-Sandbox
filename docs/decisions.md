@@ -855,6 +855,19 @@ Caleb's next ideas: two more sizes of map besides the world map, a regional map 
 | Build order | Regional maps, then city maps, then building plans, each with a checkpoint; the largest workable size tested along the way. The data shape and format change with the first of them, shown to Caleb before it is made; worlds made before are brought forward. |
 | Where they open | The Map view lists the world map and its regional maps; a settlement's page opens or makes its city map; a building plan opens from its landmark. |
 
+### Mountain areas drawn as one ridge (Caleb, while they were being built)
+
+The first drawing filled each area with many small peaks in parallel rows. Caleb: "I was honestly thinking of much larger mountains like the ones in FEGBA, with more or less just one giant ridge rather than a smatter of small peaks." This replaces "a large area gives parallel ranges with valleys between": separate ridges come from separate painted areas.
+
+| Question | Answer |
+| --- | --- |
+| How an area is drawn | One mountain per area (`src/lib/map/ranges.ts`): a spine along the area's length, following its middle; great peaks stand along it, each about as tall as the area is wide there, overlapping into one jagged crest with higher summits and lower saddles (spaced by the area's own size). Each peak: west face lit, east face shaded and hatched, split by its ridge, creases down the lit face. Lower shoulders against the highest summits, a few small peaks along the south foot. The area's ground under them is drawn as the mountain's lower slopes. |
+| Size | Set by the painted area, so a mountain fills its area as one fills its map squares on those maps. A wide area gives a very large mountain (an area as wide as the map gives peaks about as tall as the map). |
+| Painterly color | One color per mountain, from the biome most of its polygons are in (coloring each polygon by its own biome made a patchwork). |
+| Plants | No biome plants on the area, nor on the land the peaks stand in front of (they would be drawn over the peaks). Icons placed by hand behind a peak are still drawn over it. |
+| Line weight | Set as for a drawing 3 polygons wide (plants 1.4, a mountain icon 5.5): set from a whole mountain icon's width, the first small peaks' outlines came out about four times as heavy as the trees beside them. Hatching is spaced by each peak's size, as on an icon. |
+| Tried and left out | Lifting each polygon to a height that rises with the distance from the area's edge, lit or shaded by the way it faces: hundreds of small facets, which read as a patchwork rather than a mountain, and a large area rose far off the top of the map. |
+
 ## Zooming without the blip or the blank (after the automated tests)
 
 Caleb's feedback: "zooming in the screen blips then loads everything, and zooming out the screen outside the zoomed in part is blank then suddenly appears." While the wheel turns, the last drawing is moved and scaled; the map is drawn again 260 ms after it stops (his earlier choice: not between notches). Recorded frame by frame on a generated map:

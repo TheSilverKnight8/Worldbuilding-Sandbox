@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cells, collectErrors, generateMap, home, mapReady, newWorld, onScreen, openWorld, saved, type Win } from './helpers';
+import { cells, collectErrors, generateMap, home, mapReady, newWorld, onScreen, openWorld, saved, setMode, type Win } from './helpers';
 
 // Regional maps (format 14, Caleb): a world keeps its world map and the regional maps made from
 // it; the Map view lists them (over the map's top-left corner) to switch, rename and delete; an
@@ -310,4 +310,110 @@ test('the same box and seed make the same regional map', async ({ page }) => {
     return eq(a.land, b.land) && eq(a.biome, b.biome) && eq(a.elevation, b.elevation) && eq(a.mountains, b.mountains) && a.rivers.length === b.rivers.length;
   });
   expect(same).toBe(true);
+});
+
+/** How many land polygons of the map shown are mountain areas. */
+const mountainCount = (page: Page) =>
+  page.evaluate(() => {
+    const m = (window as unknown as Win).__wb.getMap()!;
+    let n = 0;
+    for (let c = 0; c < m.land.length; c++) n += m.land[c] & (m.mountains?.[c] ?? 0);
+    return n;
+  });
+
+test('mountain areas are painted by hand on a regional map, drawn as ranges with no plants on them, undone and kept', async ({ page }) => {
+  const errors = collectErrors(page);
+  await newWorld(page);
+  await generateMap(page);
+  // The world map has no mountain areas (its mountains are icons): the mode is not offered there.
+  await expect(page.getByLabel('Mode', { exact: true }).locator('option', { hasText: 'Mountain areas' })).toHaveCount(0);
+  await page.evaluate(async () => {
+    const wb = (window as unknown as Win).__wb;
+    const g = wb.getWorldMap()!.graph;
+    const box = { x: g.width * 0.35, y: g.height * 0.35, width: g.width * 0.3, height: g.height * 0.25 };
+    const r = await wb.keepRegional(wb.previewRegional(box, 5)!, 'The pass', box);
+    if (!r.ok) throw new Error(r.reason);
+  });
+  await expect(page.getByTestId('map-shown')).toHaveText('The pass');
+  await mapReady(page);
+
+  // Land polygons that are not mountains, with no mountains next to them, spread out.
+  const spots = await page.evaluate(() => {
+    const m = (window as unknown as Win).__wb.getMap()!;
+    const g = m.graph;
+    const out: { c: number; x: number; y: number }[] = [];
+    for (let c = 0; c < g.cellCount; c++) {
+      const x = g.centers[c * 2];
+      const y = g.centers[c * 2 + 1];
+      if (!m.land[c] || m.mountains![c] || x < g.width * 0.1 || x > g.width * 0.9 || y < g.height * 0.1 || y > g.height * 0.9) continue;
+      let clear = true;
+      for (let k = g.cellEdgeStart[c]; k < g.cellEdgeStart[c + 1]; k++) {
+        const e = g.cellEdges[k];
+        const n = g.edges[e * 4 + 2] === c ? g.edges[e * 4 + 3] : g.edges[e * 4 + 2];
+        if (n < 0 || !m.land[n] || m.mountains![n]) clear = false;
+      }
+      if (clear && out.every((q) => Math.hypot(q.x - x, q.y - y) > g.spacing * 4)) out.push({ c, x, y });
+      if (out.length === 2) break;
+    }
+    return out;
+  });
+  expect(spots).toHaveLength(2);
+  const before = await mountainCount(page);
+
+  await setMode(page, 'Mountain areas');
+  await page.getByLabel('Brush size').fill('0');
+  const p = await onScreen(page, spots[0].x, spots[0].y);
+  const q = await onScreen(page, spots[1].x, spots[1].y);
+  await page.mouse.click(p.x, p.y);
+  await expect.poll(() => mountainCount(page)).toBe(before + 1);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.mouse.move(q.x, q.y, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(() => mountainCount(page)).toBeGreaterThan(before + 2);
+  const painted = await mountainCount(page);
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => mountainCount(page)).toBe(before + 1);
+  await page.keyboard.press('Control+y');
+  await expect.poll(() => mountainCount(page)).toBe(painted);
+
+  // No mountains, with the fill: the stroke's area goes, as one step.
+  await page.getByRole('radio', { name: 'No mountains' }).click();
+  await page.keyboard.press('f');
+  await page.mouse.click(q.x, q.y);
+  await expect.poll(() => mountainCount(page)).toBeLessThan(painted);
+  expect(await page.evaluate((c) => (window as unknown as Win).__wb.getMap()!.mountains![c], spots[1].c)).toBe(0);
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => mountainCount(page)).toBe(painted);
+
+  // Drawn as ranges, with no biome plants on them.
+  const drawn = await page.evaluate(async () => {
+    const wb = (window as unknown as Win).__wb;
+    const S = await import('/src/lib/map/scene.ts');
+    const N = await import('/src/lib/map/noisy.ts');
+    const s = wb.getState().open;
+    if (s.kind !== 'ready') throw new Error('not open');
+    const info = wb.shownMapInfo(s.world)!;
+    const data = wb.getMap()!;
+    const scene = S.wholeScene(s.world, info, data, new N.NoisyEdges(data.graph, info.seed));
+    // A plant's own polygon is in its key ("p", the polygon, ".", which one).
+    const onMountains = scene.icons.filter((i) => i.auto?.startsWith('p') && data.mountains![Number(i.auto.slice(1).split('.')[0])]).length;
+    return { count: scene.mountains?.count ?? 0, cells: scene.mountains?.masses.reduce((n, m) => n + m.cells.length, 0) ?? 0, peaks: scene.mountains?.masses.reduce((n, m) => n + m.peaks.length, 0) ?? 0, onMountains };
+  });
+  expect(drawn.count).toBe(painted);
+  expect(drawn.cells).toBe(painted);
+  expect(drawn.peaks).toBeGreaterThan(0);
+  expect(drawn.onMountains).toBe(0);
+
+  // Kept.
+  await saved(page);
+  await page.reload();
+  await mapReady(page);
+  await expect(page.getByTestId('map-shown')).toHaveText('The pass');
+  expect(await mountainCount(page)).toBe(painted);
+  // Back on the world map, the mode is not offered again.
+  await setMode(page, 'Mountain areas');
+  await pickMap(page, 'World map');
+  await expect(page.getByLabel('Mode', { exact: true })).toHaveValue('land');
+  expect(errors).toEqual([]);
 });

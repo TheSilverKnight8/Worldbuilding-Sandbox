@@ -45,6 +45,8 @@ const MODES: { value: Mode; label: string }[] = [
   { value: 'land', label: 'Land & water' },
   { value: 'biome', label: 'Biomes' },
   { value: 'elevation', label: 'Elevation' },
+  // Regional maps only (format 14, Caleb): painted areas drawn as ranges.
+  { value: 'mountain', label: 'Mountain areas' },
   { value: 'region', label: 'Regions' },
   { value: 'rivers', label: 'Rivers' },
   { value: 'cliffs', label: 'Cliffs' },
@@ -144,6 +146,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
     },
     [],
   );
+  const [mountainPaint, setMountainPaint] = useState(true);
   const [op, setOp] = useState<ElevationOp>('raise');
   const [setMeters, setSetMeters] = useState(1000);
   const [stepMeters, setStepMeters] = useState(150);
@@ -162,8 +165,8 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   const biomeSlot = biomeId ? Math.max(0, map.biomeSlots.indexOf(biomeId)) : 0;
   const regionSlot = regionId ? Math.max(0, map.regions[regionLayer].slots.indexOf(regionId)) : 0;
   const brush: Brush = useMemo(
-    () => ({ mode: clicking(mode) ? 'land' : mode, land, biomeSlot, regionLayer, regionSlot, op, meters: op === 'set' ? setMeters : stepMeters, radius }),
-    [mode, land, biomeSlot, regionLayer, regionSlot, op, setMeters, stepMeters, radius],
+    () => ({ mode: clicking(mode) ? 'land' : mode, land, biomeSlot, regionLayer, regionSlot, mountain: mountainPaint, op, meters: op === 'set' ? setMeters : stepMeters, radius }),
+    [mode, land, biomeSlot, regionLayer, regionSlot, mountainPaint, op, setMeters, stepMeters, radius],
   );
   // The overlays drawn: the ones switched on, and the one being painted. Kept as the same object until a color or slot changes.
   const regionKey = JSON.stringify(
@@ -698,6 +701,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
         const v = getMap()?.regions[regionLayer][h.cell] ?? 0;
         pickRegion(regionLayer, map.regions[regionLayer].slots[v] ?? null);
       }
+      else if (mode === 'mountain' && h.land) setMountainPaint(!!getMap()?.mountains?.[h.cell]);
       else if (mode === 'elevation' && h.land) {
         setOp('set');
         setSetMeters(h.elevation);
@@ -765,6 +769,11 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
     return () => window.removeEventListener('keydown', onKey);
   }, [painter, mode, deleteSelected, deleteRiver, deleteCliff, deleteRoad, roadTool, deleteDeco, deleteText, active]);
 
+  // The world map has no mountain areas (its mountains are icons).
+  useEffect(() => {
+    if (onWorldMap && mode === 'mountain') setMode('land');
+  }, [onWorldMap, mode]);
+
   // Fill has nothing to do in Elevation mode.
   useEffect(() => {
     if (mode === 'elevation' && tool === 'fill') setTool('brush');
@@ -808,7 +817,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
           <label className="flex items-center gap-1.5 text-sm text-muted">
             Mode
             <Select aria-label="Mode" value={mode} onChange={(e) => setMode(e.target.value as Mode)} className="h-9 text-sm font-medium text-ink" wrapperClassName="w-40">
-              {MODES.map((m) => (
+              {MODES.filter((m) => m.value !== 'mountain' || !onWorldMap).map((m) => (
                 <option key={m.value} value={m.value}>
                   {m.label}
                 </option>
@@ -851,6 +860,20 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 <span className="text-muted">None: erases this overlay. Pick one on the right.</span>
               )}
             </span>
+          )}
+          {mode === 'mountain' && (
+            <>
+              <Segmented<'on' | 'off'>
+                value={mountainPaint ? 'on' : 'off'}
+                onChange={(v) => setMountainPaint(v === 'on')}
+                size="sm"
+                options={[
+                  { value: 'on', label: 'Mountains', title: 'Paint mountain area: drawn as ranges' },
+                  { value: 'off', label: 'No mountains', title: 'Take mountain area away' },
+                ]}
+              />
+              <span className="text-sm text-muted">on land only</span>
+            </>
           )}
           {mode === 'elevation' && (
             <>
