@@ -842,6 +842,14 @@ Caleb's next ideas: two more sizes of map besides the world map, a regional map 
 | A city map's surroundings | Its geography is taken from the map around it; the plants are not. |
 | Looks | Both looks (atlas and painterly), if possible. |
 | How many maps a world can hold | No limit, if possible: the largest workable size is to be found by testing. |
+| Inspiration for regional maps | FEGBA maps (the Game Boy Advance Fire Emblem map style), the mountains above all. A style reference only, as with the Nortantis art packs: drawn in code, never copied or traced. |
+| Mountain size on a regional map | More or less the true size of the mountains, for the map's scale. |
+| What a building plan belongs to | A landmark entry. |
+| A building plan's levels | Floors, or common elevation planes, one shown at a time. |
+| Ruins and city maps | A settlement drawn as ruins is already a settlement, so it can have a city map; landmark entries typed Ruin need no exception. |
+| Where a city map's surroundings come from | The regional map when the settlement is placed on one, otherwise the world map (land and sea, rivers, high ground); the city map draws its own finer shapes. |
+| Build order | Regional maps, then city maps, then building plans, each with a checkpoint; the largest workable size tested along the way. The data shape and format change with the first of them, shown to Caleb before it is made; worlds made before are brought forward. |
+| Where they open | The Map view lists the world map and its regional maps; a settlement's page opens or makes its city map; a building plan opens from its landmark. |
 
 ## Zooming without the blip or the blank (after the automated tests)
 
