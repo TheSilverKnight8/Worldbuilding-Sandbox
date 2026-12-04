@@ -773,6 +773,16 @@ Caleb asked for the diplomacy web and the timeline to be in the atlas style too.
 | The line | Ages as bands with a thin inner rule and names in small capitals; the line a double rule; dates in Garamond; events as ink dots and bars, founding dates as brown diamonds and in italic; the selected one in red-brown. Fit leaves room at the right for the last names. |
 | The list | A ledger: dates in brown, names in Garamond; each age a section under a double rule, its name in small capitals, its dates and count on the right; the selected row washed red-brown with a mark at its left. |
 
+## Crash safety (after renaming worlds)
+
+Caleb picked this from a list of things to set in place before bigger plans: before it, a screen that failed to draw made the whole app blank, with no way to reach the world.
+
+| Item | Choice |
+| --- | --- |
+| Where | Round the pages, round each of a world's views (the map, the entries, the diplomacy web, the timeline) on its own, and round the whole app. One view failing leaves the others as they were: the map keeps its view and its undo history while the entries fail, say. |
+| What shows | In place of the screen that failed: "Something went wrong in the entries" (or the map, the diplomacy web, the timeline, this page, the app), that the changes made so far are kept (the app saves them by itself, apart from the screens), the error's own words, and **Try again**, **Export** the world (when one is open) and **Back to worlds** (a fresh start of the Worlds page). Opening another page or entry tries the screen again. The problem is also written to the browser's console. |
+| Not covered | Errors outside drawing a screen (a button's action, a timer, the map's own drawing on its canvas) did not blank the app before and are not caught here; they show in the console. |
+
 ## Land at the map's edges, and renaming worlds (after the map editing feedback)
 
 Caleb asked for map generation to be able to let land reach the edges, like Nortantis, and for worlds to be renamed if they could not be (they could not). His answers:
