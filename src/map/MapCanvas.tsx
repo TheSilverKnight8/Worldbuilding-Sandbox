@@ -13,7 +13,7 @@ import { cliffAt, cliffDrawings, cliffWaterfalls, riversAtFalls, snapCliff, type
 import { riverAt, riverShapes, routeRiver, snapLine, type RiverShape } from '../lib/map/rivers';
 import { mapIcons, placedToPlacement } from '../lib/map/scene';
 import type { Brush, MapPainter } from '../lib/map/paint';
-import { MapRenderer, type MapStyle, type Scene, type View } from '../lib/map/render';
+import { MapRenderer, boundsOf, type MapStyle, type Scene, type View } from '../lib/map/render';
 import { computeHeights, iconCell } from '../lib/map/terrain';
 import { loadMapFonts, measureContext, textAt, textOutline } from '../lib/map/text';
 import type { NodeTarget } from '../lib/map/nodes';
@@ -164,6 +164,8 @@ interface Props {
   /** The box chosen, shown with the rest of the map dimmed. */
   areaBox?: AreaBox | null;
   onBox?: (box: AreaBox | null) => void;
+  /** A regional map (Caleb): only this box of the map is shown, and the view stays within it. */
+  bounds?: AreaBox | null;
 }
 
 /** A box on the map, in map units. */
@@ -175,6 +177,10 @@ export interface AreaBox {
 }
 
 const MAX_SCALE = 60;
+/** How much of the window the map fills when fitted. */
+const FIT = 0.94;
+/** The scale at which a box fills the window, fitted. */
+const fitScale = (w: number, h: number, b: { width: number; height: number }) => Math.min(w / b.width, h / b.height) * FIT;
 /** After zooming or panning stops for this long, the map is drawn again at full quality. */
 const SETTLE_MS = 110;
 /** After zooming, a little longer: a wheel's notches come further apart than a drag's moves, and the map should not be drawn again between them (Caleb). */
@@ -190,6 +196,8 @@ export { placedToPlacement };
 /** The map on screen, in the atlas or painterly look. */
 export function MapCanvas(props: Props) {
   const { handle, graph, seed, style, looks, placed, hiddenAuto, overlay, iconMode, iconTool, rivers, riverMode, riverTool, selectedRiver, cliffs, cliffMode, cliffTool, selectedCliff, texts, roads, roadMode, roadTool, selectedRoad, markedStretch, regionLayers, decorations, decoMode, decoTool, selectedDeco, kmPerUnit, textMode, textTool, selectedText, nodeMode, selectedNode, selectedIcon, brush, tool, painter, onHover, onPick, onZoom } = props;
+  const pb = props.bounds;
+  const bounds = useMemo(() => (pb ? { x: pb.x, y: pb.y, width: pb.width, height: pb.height } : null), [pb?.x, pb?.y, pb?.width, pb?.height]); // eslint-disable-line react-hooks/exhaustive-deps
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const renderer = useRef<MapRenderer | null>(null);
@@ -289,8 +297,8 @@ export function MapCanvas(props: Props) {
   }, [freeDraft]);
   /** A river or cliff being drawn by hand (map units), until the pointer is let go. */
   const [draft, setDraft] = useState<[number, number][] | null>(null);
-  const live = useRef({ style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit, regionLayers });
-  live.current = { style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit, regionLayers };
+  const live = useRef({ style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit, regionLayers, bounds });
+  live.current = { style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit, regionLayers, bounds };
 
   /** The region overlays as drawn, per overlay: made again when its cells, the land or its colors change. */
   const regionArt = useRef<Partial<Record<RegionLayer, { tick: number; colors: string; art: RegionDrawing }>>>({});
@@ -372,13 +380,13 @@ export function MapCanvas(props: Props) {
       heights.current = computeHeights(map.graph, map.land, map.elevation, l.placed, l.cliffs);
       heightsStale.current = false;
     }
-    return { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads(), regions: deriveRegions(), decorations: { list: l.decos, kmPerUnit: l.kmPerUnit } };
+    return { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads(), regions: deriveRegions(), decorations: { list: l.decos, kmPerUnit: l.kmPerUnit }, ...(l.bounds ? { bounds: l.bounds } : {}) };
   }, [noisy, buildIcons, derive, deriveRoads, deriveRegions]);
 
   /** What the picture of the whole map would be drawn from now (see `wholeFrom`). */
   const wholeKeys = useCallback(
     (scene: Scene, style: MapStyle, el: HTMLElement) => ({
-      all: [style, scene.graph, scene.looks, scene.overlay, live.current.regionLayers, el.clientWidth, el.clientHeight, window.devicePixelRatio],
+      all: [style, scene.graph, scene.looks, scene.overlay, live.current.regionLayers, el.clientWidth, el.clientHeight, window.devicePixelRatio, scene.bounds],
       edits: [mapTick.current, scene.coast, scene.icons, scene.heights, scene.rivers, scene.cliffs, scene.texts, scene.roads, scene.decorations?.list, scene.decorations?.kmPerUnit, ...(scene.regions ?? [])],
     }),
     [],
@@ -391,10 +399,10 @@ export function MapCanvas(props: Props) {
       const c = backdrop.current;
       const el = box.current;
       if (!r || !c || !el || !el.clientWidth || !el.clientHeight) return;
-      const g = scene.graph;
-      // The whole map fitted to the window, at the screen's pixels (no more than 4,096 a side).
+      // The whole map (a regional map's box) fitted to the window, at the screen's pixels (no more than 4,096 a side).
+      const b = boundsOf(scene);
       const dpr = window.devicePixelRatio || 1;
-      const scale = Math.min(el.clientWidth / g.width, el.clientHeight / g.height, 4096 / dpr / g.width, 4096 / dpr / g.height);
+      const scale = Math.min(el.clientWidth / b.width, el.clientHeight / b.height, 4096 / dpr / b.width, 4096 / dpr / b.height);
       r.drawWhole(c, scene, style, scale);
       wholeFrom.current = wholeKeys(scene, style, el);
       setWhole({ scale, style });
@@ -468,7 +476,9 @@ export function MapCanvas(props: Props) {
 
   /** Draws on the next animation frame (painting). */
   const drawSoon = useCallback(() => {
+    // The drawing waiting for the view to settle is not needed now: forgotten, so drawings made in the background draw the map again.
     window.clearTimeout(settle.current);
+    settle.current = 0;
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
@@ -575,27 +585,48 @@ export function MapCanvas(props: Props) {
     drawSettled(zoomed ? ZOOM_SETTLE_MS : SETTLE_MS);
   }, [view, drawSettled, currentScene]);
 
+  /**
+   * A regional map's view, kept within its box: no further out than the box fitted to the window
+   * (centered there), and not moved past its edges (Caleb). Other maps' views are as given.
+   */
+  const clampView = useCallback(
+    (v: View): View => {
+      const el = box.current;
+      if (!bounds || !el || !el.clientWidth || !el.clientHeight) return v;
+      const W = el.clientWidth;
+      const H = el.clientHeight;
+      const scale = Math.min(Math.max(MAX_SCALE, fitScale(W, H, bounds)), Math.max(fitScale(W, H, bounds), v.scale));
+      const axis = (at: number, start: number, size: number, room: number) => {
+        const len = size * scale;
+        if (len <= room) return (room - len) / 2 - start * scale;
+        return Math.min(-start * scale, Math.max(room - (start + size) * scale, at));
+      };
+      return { scale, x: axis(v.x, bounds.x, bounds.width, W), y: axis(v.y, bounds.y, bounds.height, H) };
+    },
+    [bounds],
+  );
+
   const fit = useCallback(() => {
     const el = box.current;
     if (!el) return;
-    const scale = Math.min(el.clientWidth / graph.width, el.clientHeight / graph.height) * 0.94;
-    const v = { scale, x: (el.clientWidth - graph.width * scale) / 2, y: (el.clientHeight - graph.height * scale) / 2 };
+    const scale = fitScale(el.clientWidth, el.clientHeight, graph);
+    const v = clampView({ scale, x: (el.clientWidth - graph.width * scale) / 2, y: (el.clientHeight - graph.height * scale) / 2 });
     viewRef.current = v;
     setView(v);
     drawSoon();
-  }, [graph, drawSoon]);
+  }, [graph, drawSoon, clampView]);
   const focus = useCallback(
     (x: number, y: number) => {
       const el = box.current;
       if (!el) return;
       // About forty polygons across, or closer if already closer.
       const scale = Math.max(viewRef.current.scale, el.clientWidth / (graph.spacing * 40));
-      const v = { scale, x: el.clientWidth / 2 - x * scale, y: el.clientHeight / 2 - y * scale };
+      const v = clampView({ scale, x: el.clientWidth / 2 - x * scale, y: el.clientHeight / 2 - y * scale });
       viewRef.current = v;
       setView(v);
       drawSoon();
     },
-    [graph, drawSoon],
+    [graph, drawSoon, clampView],
   );
   const sceneNow = useCallback(() => {
     const scene = currentScene();
@@ -616,10 +647,14 @@ export function MapCanvas(props: Props) {
   }, []);
 
   useEffect(() => {
-    const ro = new ResizeObserver(() => drawSoon());
+    const ro = new ResizeObserver(() => {
+      // A regional map stays within its box at the window's new size.
+      if (bounds) setView((v) => clampView(v));
+      drawSoon();
+    });
     ro.observe(box.current!);
     return () => ro.disconnect();
-  }, [drawSoon]);
+  }, [drawSoon, bounds, clampView]);
 
   // The wheel zooms around the cursor (native listener, so Ctrl+wheel and pinch do not zoom the page).
   useEffect(() => {
@@ -631,15 +666,16 @@ export function MapCanvas(props: Props) {
       const my = e.clientY - r.top;
       const speed = e.ctrlKey ? 0.01 : 0.0015;
       setView((v) => {
-        const min = Math.min(r.width / graph.width, r.height / graph.height) * 0.3;
+        // A regional map: no further out than its box fitted to the window.
+        const min = bounds ? fitScale(r.width, r.height, bounds) : Math.min(r.width / graph.width, r.height / graph.height) * 0.3;
         const scale = Math.max(min, Math.min(MAX_SCALE, v.scale * Math.exp(-e.deltaY * speed)));
         const k = scale / v.scale;
-        return { scale, x: mx - (mx - v.x) * k, y: my - (my - v.y) * k };
+        return clampView({ scale, x: mx - (mx - v.x) * k, y: my - (my - v.y) * k });
       });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [graph]);
+  }, [graph, bounds, clampView]);
 
   // Holding Space pans with the left button.
   useEffect(() => {
@@ -947,7 +983,7 @@ export function MapCanvas(props: Props) {
       strokeLast.current = { x: p.x, y: p.y };
       return;
     }
-    if (d.kind === 'pan') setView((v) => ({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y }));
+    if (d.kind === 'pan') setView((v) => clampView({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y }));
     else if (d.kind === 'box') {
       const p = toMap(e.clientX, e.clientY);
       setBoxDraft((b) => (b ? { ...b, x1: Math.max(0, Math.min(graph.width, p.x)), y1: Math.max(0, Math.min(graph.height, p.y)) } : b));
@@ -1275,9 +1311,9 @@ export function MapCanvas(props: Props) {
         data-testid="map-backdrop"
         data-look={whole?.style}
         style={{
-          width: whole ? graph.width * whole.scale : 0,
-          height: whole ? graph.height * whole.scale : 0,
-          transform: whole ? `translate(${view.x}px, ${view.y}px) scale(${view.scale / whole.scale})` : undefined,
+          width: whole ? (bounds?.width ?? graph.width) * whole.scale : 0,
+          height: whole ? (bounds?.height ?? graph.height) * whole.scale : 0,
+          transform: whole ? `translate(${view.x + (bounds?.x ?? 0) * view.scale}px, ${view.y + (bounds?.y ?? 0) * view.scale}px) scale(${view.scale / whole.scale})` : undefined,
           visibility: showWhole ? 'visible' : 'hidden',
         }}
       />

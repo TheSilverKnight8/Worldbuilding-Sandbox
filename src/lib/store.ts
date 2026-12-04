@@ -14,7 +14,7 @@ import { FORMAT_VERSION, download, emptyRegions, exportFile, exportFileName, rea
 import { KIND_LABEL, linksIn, withoutRef, type EntryKind } from './world/entries';
 import { WORLD_MAP, mapInfoOf, withEveryMap, withMapInfo } from './world/maps';
 import { lastMapFor } from './session';
-import { makeRegional, type RegionBox, type RegionalMade } from './map/regional';
+import { checkBox, sectionItems, type RegionBox } from './map/regional';
 import { metaOf, type BiomeFields, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type RegionalMap, type River, type Road, type Decoration, type RegionLayer, REGION_LAYERS, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
 
 export interface SaveStatus {
@@ -581,14 +581,16 @@ export async function deleteRegionalMap(key: string) {
   updateWorld((d) => ({ ...d, regionalMaps: d.regionalMaps.filter((m) => m.id !== key) }));
   await flushSaves();
   const m = r.map;
-  const ids = [m.graphBlob, m.landBlob, m.biomeBlob, m.elevationBlob, ...REGION_LAYERS.map((l) => m.regions[l].blob)];
+  // Its polygons are the world map's, kept for both (and for the other regional maps).
+  const shared = new Set([doc.map?.graphBlob, ...doc.regionalMaps.filter((o) => o.id !== key).map((o) => o.map.graphBlob)]);
+  const ids = [m.graphBlob, m.landBlob, m.biomeBlob, m.elevationBlob, ...REGION_LAYERS.map((l) => m.regions[l].blob)].filter((id) => !shared.has(id));
   for (const id of ids) await deleteBlob(doc.id, id).catch(() => undefined);
   void refreshStorage();
 }
 
 /**
- * A regional map ready to keep (made from a box on the world map): its name, the box, its stored
- * description without the blob IDs (filled in here), and its data.
+ * A regional map ready to keep (a section of the world map, on its polygons): its name, the box,
+ * its stored description without the blob IDs (filled in here), and its data.
  */
 export interface RegionalDraft {
   name: string;
@@ -597,11 +599,15 @@ export interface RegionalDraft {
   data: MapData;
 }
 
-/** Keeps a regional map in the open world (its polygons are written once, now; the rest saves with the world). Returns its key. */
+/**
+ * Keeps a regional map in the open world. Its polygons are the world map's (stored once, for
+ * both: a world map's polygons never change); the rest saves with the world. Returns its key.
+ */
 export async function addRegionalMap(draft: RegionalDraft): Promise<Result<string>> {
   const doc = openDoc();
   if (!doc) return { ok: false, reason: 'No world is open.' };
   if (!doc.map) return { ok: false, reason: 'A regional map is made from the world map, and this world has none yet.' };
+  if (draft.data.graph.cellCount !== doc.map.cellCount) return { ok: false, reason: 'A regional map is on the world map’s polygons.' };
   const worldId = doc.id;
   const id = newId();
   const landBlob = newId();
@@ -610,20 +616,18 @@ export async function addRegionalMap(draft: RegionalDraft): Promise<Result<strin
   for (const l of REGION_LAYERS) regions[l] = { ...regions[l], slots: [null, ...regionSlots[l].slice(1)] };
   const info: MapInfo = {
     ...rest,
-    cellCount: draft.data.graph.cellCount,
-    graphBlob: newId(),
+    cellCount: doc.map.cellCount,
+    graphBlob: doc.map.graphBlob,
     landBlob,
     biomeBlob: `${landBlob}-biomes`,
     elevationBlob: `${landBlob}-elevation`,
     regions,
   };
-  try {
-    await putBlob({ worldId, id: info.graphBlob, type: 'application/octet-stream', data: graphToBlob(draft.data.graph) });
-  } catch (e) {
-    return { ok: false, reason: storageMessage(e) };
-  }
+  // Its own copy of the polygons in memory (as when it is loaded), so the screen takes it for another map.
+  const graph = await graphFromBlob(graphToBlob(draft.data.graph));
+  if (!graph) return { ok: false, reason: 'The world map’s polygons could not be read.' };
   if (openDoc()?.id !== worldId) return { ok: false, reason: 'The world was closed.' };
-  loadedMaps.set(id, draft.data);
+  loadedMaps.set(id, { ...draft.data, graph });
   dirtyLayers.add(id);
   updateWorld((d) => ({ ...d, regionalMaps: [...d.regionalMaps, { id, name: draft.name.trim() || 'Regional map', createdAt: new Date().toISOString(), from: draft.from, map: info }] }));
   // A biome or region entry deleted while the map was being made leaves no trace on it.
@@ -647,40 +651,38 @@ export function endRegional() {
   if (state.makingRegional) set({ makingRegional: false });
 }
 
-/** A regional map of `box` on the world map, made but not kept (for the preview). Null if the world map is not there. */
-export function previewRegional(box: RegionBox, seed: number): RegionalMade | null {
-  const doc = openDoc();
-  const data = getWorldMap();
-  if (!doc?.map || !data) return null;
-  return makeRegional({ map: doc.map, data }, box, seed);
-}
-
-/** Keeps a regional map made by previewRegional, names it, and shows it. */
-export async function keepRegional(made: RegionalMade, name: string, box: RegionBox): Promise<Result<string>> {
+/**
+ * Makes a regional map of `box` on the world map (a section of it, as it is now: Caleb), names
+ * it, and shows it.
+ */
+export async function makeRegionalMap(name: string, box: RegionBox): Promise<Result<string>> {
   const doc = openDoc();
   const m = doc?.map;
-  if (!m) return { ok: false, reason: 'This world has no world map.' };
+  const data = getWorldMap();
+  if (!m || !data) return { ok: false, reason: 'This world has no world map.' };
+  const problem = checkBox(m, box);
+  if (problem) return { ok: false, reason: problem };
   const r = await addRegionalMap({
     name,
-    from: { ...box },
+    from: { x: box.x, y: box.y, width: box.width, height: box.height },
     map: {
-      widthKm: made.widthKm,
-      heightKm: made.heightKm,
-      width: made.width,
-      height: made.height,
-      seed: made.seed,
+      widthKm: m.widthKm,
+      heightKm: m.heightKm,
+      width: m.width,
+      height: m.height,
+      seed: m.seed,
       biomeSlots: [...m.biomeSlots],
-      biomesSeeded: true,
-      icons: made.icons,
-      hiddenAuto: [],
-      rivers: made.rivers,
-      cliffs: made.cliffs,
-      texts: [],
-      roads: made.roads,
-      decorations: [],
+      biomesSeeded: m.biomesSeeded,
+      ...sectionItems(m, data.graph, box),
       regionSlots: { nation: [...m.regions.nation.slots], culture: [...m.regions.culture.slots], faction: [...m.regions.faction.slots] },
     },
-    data: { graph: made.graph, land: made.land, biome: made.biome, elevation: made.elevation, regions: made.regions },
+    data: {
+      graph: data.graph,
+      land: data.land.slice(),
+      biome: data.biome.slice(),
+      elevation: data.elevation.slice(),
+      regions: { nation: data.regions.nation.slice(), culture: data.regions.culture.slice(), faction: data.regions.faction.slice() },
+    },
   });
   if (!r.ok) return r;
   endRegional();

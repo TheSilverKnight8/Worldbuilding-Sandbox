@@ -826,6 +826,27 @@ Caleb picked tests in the repository, with a check on GitHub.
 | On GitHub | `.github/workflows/check.yml` runs the type check, the build and the tests on every push to a branch other than `main`; `deploy.yml` runs the same check first and publishes only if it passes. In CI a failed test is tried once more before it counts. |
 | Not tested | The look of the drawings (checked by eye and with the one-off pixel comparisons written down above); speed (this machine draws without a graphics card). |
 
+## Regional maps as sections of the world map (regional maps, part 3)
+
+Regional maps were first made again on finer polygons, with the world's mountains drawn as mountain areas, each one range (after the FEGBA maps). Caleb found it clunky ("I was honestly thinking of much larger mountains like the ones in FEGBA, with more or less just one giant ridge"; then "let's just not do the whole big map thing and just use the map icons from the big map just blown up like the other icons"), and then settled on: "let's just make submaps sections of a big map with no edits to them". The mountain areas and the finer remaking are gone. His answers:
+
+| Question | Caleb |
+| --- | --- |
+| Icons on a regional map (before sections) | The world map's own, blown up to their true size, volcanoes and plateaus too; hills, volcanoes and plateaus the same as mountains. Sections do this by themselves: they are the world map, zoomed in. |
+| The world map edited after a regional map is made | The regional map stays as it was ("frozen"): later changes do not reach it. |
+| What the view does | It opens with its box fitted to the window; zooming in and moving the map are allowed, but not past the box's edges; whatever lies outside the box, parts of mountains included, is hidden. |
+
+| Item | Choice |
+| --- | --- |
+| What is stored | The box and a copy of the world map as it was: its land, biomes, elevation and region grids (blobs of its own), its rivers, cliffs, roads, maritime routes, text and decorations (all of them: they are few, and how each is drawn can depend on the others, a river's width on the rivers joining it), and the icons placed by hand whose drawings reach into the box (with half an icon's width to spare, for drawings that reach past their frames), as they were (IDs, sizes and entry links kept). The biome plants taken over by hand (`hiddenAuto`) are kept for the polygons near the box. The polygons are the world map's, stored once for both (a world map's polygons are never made again), so deleting a regional map leaves them. Measured on a generated map (16,000 polygons): 160 KB of grids and about 4 to 5 KB in the world's record for each regional map; the polygons (1.15 MB) are not stored again. Making one and showing it took 0.13 to 0.26 s. |
+| How it is drawn | By the map's own renderer, from its copy, with the box as the part drawn (`bounds` on the scene, `src/lib/map/render.ts`): everything, icons included, stops at the box; the frame goes round the box, 2 pixels wide on screen however far in (the world map's frame grows with the zoom, and on a small regional map it was about 30 pixels wide). The view is fitted to the box, no further out, and moved no further than its edges (`clampView` in `src/map/MapCanvas.tsx`); the picture behind the canvas while zooming is of the box only. |
+| Not edited | Over the map, a note where the tools were ("A section of the world map, kept as it was on …. It is not edited: changes go on the world map."); no panel of tools, no undo, no keyboard shortcuts; dragging moves the map. The look and the Regions, Routes and Elevation switches work as on the world map. The readout measures kilometers from the world map's top-left corner and gives the box's size. |
+| Export | Not on a regional map for now: the export draws the whole map, and a regional map's whole map is the world map's. Exporting the box only would be a small change, if wanted. |
+| Making one | Drag a box on the world map, name it, **Make this map**. No preview and no Make again: nothing in it is random now. The size limits stay (10 km a side at least, at most 4 times as long as wide). |
+| Entries | Icons and text linked to entries keep their links, so an entry placed inside the box is listed in "On the map" on the world map and on the regional map. Deleting an entry takes its links off every map, and deleting a biome or a region entry clears it on every map, as before: a regional map never points to something deleted. |
+| Format 14 (not released yet) | The mountain grid (`MapInfo.mountainBlob`) is gone. A regional map's `map` is the world map's description, copied, with the world map's `graphBlob`. |
+| Also fixed | Icons drawn with a stand-in while their drawings were being made could stay blurry until something else drew the map again: a drawing that cancelled the one waiting for the view to settle left that wait marked as pending, and the map then ignored "drawings ready" (`drawSoon` in `src/map/MapCanvas.tsx`). Found on large mountains after switching looks; it could happen on the world map too. |
+
 ## Regional maps, city maps and building plans (asked after the zooming fixes; not built yet)
 
 Caleb's next ideas: two more sizes of map besides the world map, a regional map (a zoomed-in area of the world map, in more detail) and a city map (the layout of a city), and, within that, the layout of a single building. For later; asked now so the plan can be settled first. A world holds one map today (`map` in `src/lib/world/types.ts`), so these need a change to the agreed data shape and the save format, asked before it is made.
@@ -854,6 +875,8 @@ Caleb's next ideas: two more sizes of map besides the world map, a regional map 
 | Where a city map's surroundings come from | The regional map when the settlement is placed on one, otherwise the world map (land and sea, rivers, high ground); the city map draws its own finer shapes. |
 | Build order | Regional maps, then city maps, then building plans, each with a checkpoint; the largest workable size tested along the way. The data shape and format change with the first of them, shown to Caleb before it is made; worlds made before are brought forward. |
 | Where they open | The Map view lists the world map and its regional maps; a settlement's page opens or makes its city map; a building plan opens from its landmark. |
+
+The regional map answers on detail and mountains above were later replaced: regional maps are sections of the world map (see "Regional maps as sections of the world map").
 
 ## Zooming without the blip or the blank (after the automated tests)
 
