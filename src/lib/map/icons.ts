@@ -233,10 +233,14 @@ export function onSpritesReady(fn: (() => void) | null) {
   onReady = fn;
 }
 
-/** Starts drawing a frame: new sprites may be made during the next `ms` milliseconds; after that they are made in the background. */
-export function beginIconFrame(ms = 40) {
+/**
+ * Starts drawing a frame: new sprites may be made during the next `ms` milliseconds; after that
+ * they are made in the background. With `sameFrame`, the drawing counts as part of the screen's
+ * last frame (the picture of the whole map behind it), so the sprites the screen uses stay kept.
+ */
+export function beginIconFrame(ms = 40, sameFrame = false) {
   frameEnds = performance.now() + ms;
-  frameNo++;
+  if (!sameFrame) frameNo++;
 }
 
 /**
