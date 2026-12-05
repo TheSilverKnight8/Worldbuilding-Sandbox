@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { cells, generateMap, newWorld, onScreen, openWorld, setMode, type Win } from './helpers';
+import { cells, generateMap, mapReady, newWorld, onScreen, openWorld, saved, setMode, type Win } from './helpers';
 
 /** The icons placed by hand standing on polygon c. */
 async function iconsOn(page: import('@playwright/test').Page, c: number) {
@@ -71,4 +71,31 @@ test('the plant brush puts as many plants on an empty polygon as the density say
   await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
   await expect.poll(async () => (await iconsOn(page, spot.c)).length).toBe(5);
   expect((await openWorld(page)).map!.icons.length).toBeGreaterThan(0);
+});
+
+test('a map with many more icons placed by hand than the old limit (20,000) opens again with all of them', async ({ page }) => {
+  await newWorld(page);
+  await generateMap(page);
+  // 30,000 plants over the land (as a map planted with the brush at a high density could have), through the store.
+  const placed = await page.evaluate(() => {
+    const wb = (window as unknown as Win).__wb;
+    const s = wb.getState().open;
+    const d = wb.getMap()!;
+    if (s.kind !== 'ready' || !s.world.map) throw new Error('No map');
+    const land: number[] = [];
+    for (let c = 0; c < d.graph.cellCount; c++) if (d.land[c]) land.push(c);
+    const icons = [...s.world.map.icons];
+    for (let i = 0; i < 30000; i++) {
+      const c = land[i % land.length];
+      icons.push({ id: `many-${i}`, kind: 'pine', x: d.graph.centers[c * 2] + ((i % 5) - 2), y: d.graph.centers[c * 2 + 1] + ((i % 3) - 1), size: 6, variant: i % 10 });
+    }
+    wb.setPlacedIcons(icons);
+    return icons.length;
+  });
+  await saved(page);
+  await page.reload();
+  await mapReady(page);
+  const back = await openWorld(page);
+  expect(back.map!.icons.length).toBe(placed);
+  expect(back.map!.icons.at(-1)!.id).toBe('many-29999');
 });
