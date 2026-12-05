@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { cells, collectErrors, generateMap, home, landCount, mapReady, newWorld, onScreen, openWorld, saved, type Win } from './helpers';
 
@@ -358,5 +359,136 @@ test('a regional map is a section of the world map, kept as it was: made from a 
   await expect(onMap.getByRole('listitem')).toHaveCount(2);
   await expect(onMap).toContainText('on World map');
   await expect(onMap).toContainText('on The heartland');
+  expect(errors).toEqual([]);
+});
+
+test('a regional map’s items are stored apart from the world’s record, and only the map shown stays loaded', async ({ page }, info) => {
+  const errors = collectErrors(page);
+  await newWorld(page, 'Stored apart');
+  await generateMap(page);
+  // Two regional maps through the store: the west half and the east half.
+  await page.evaluate(async () => {
+    const wb = (window as unknown as Win).__wb;
+    const s = wb.getState().open;
+    if (s.kind !== 'ready' || !s.world.map) throw new Error('No world map');
+    const m = s.world.map;
+    for (const [name, x] of [['West', 0], ['East', m.width / 2]] as const) {
+      const r = await wb.makeRegionalMap(name, { x, y: 0, width: m.width / 2, height: m.height });
+      if (!r.ok) throw new Error(r.reason);
+    }
+  });
+  await mapReady(page);
+  await saved(page);
+  const fields = ['icons', 'hiddenAuto', 'rivers', 'cliffs', 'texts', 'roads', 'decorations'] as const;
+  const itemsOf = (w: Awaited<ReturnType<typeof openWorld>>) => w.regionalMaps.map((r) => ({ name: r.name, ...Object.fromEntries(fields.map((f) => [f, r.map[f]])) }));
+  const world = await openWorld(page);
+  const items = itemsOf(world);
+  expect(world.regionalMaps.map((r) => r.name)).toEqual(['West', 'East']);
+  for (const r of world.regionalMaps) expect(r.map.icons.length).toBeGreaterThan(0);
+
+  // In storage the record has them left out; each regional map's are in a blob of its own.
+  const stored = await page.evaluate(
+    async ({ id, fields }) => {
+      const db = (window as unknown as Win).__wb.db;
+      const s = await db.readDoc(id);
+      const doc = s!.doc as { map: Record<string, unknown>; regionalMaps: { name: string; itemsBlob: string; map: Record<string, unknown> }[] };
+      const out = [];
+      for (const r of doc.regionalMaps) {
+        const b = await db.getBlob(id, r.itemsBlob);
+        const v = b ? JSON.parse(await b.data.text()) : null;
+        out.push({ name: r.name, inRecord: fields.filter((f) => f in r.map), itemsBlob: r.itemsBlob, landBlob: r.map.landBlob, blob: v });
+      }
+      return { worldIcons: Array.isArray(doc.map.icons), regional: out };
+    },
+    { id: world.id, fields },
+  );
+  expect(stored.worldIcons).toBe(true);
+  for (const [i, r] of stored.regional.entries()) {
+    expect(r.inRecord).toEqual([]);
+    expect(r.itemsBlob).toBe(`${r.landBlob}-items`);
+    expect(r.blob.version).toBe(14);
+    expect({ name: r.name, ...Object.fromEntries(fields.map((f) => [f, r.blob[f]])) }).toEqual(items[i]);
+  }
+
+  // Only the world map and the map shown stay loaded: East (shown) is read again after West is shown.
+  const mark = (name: string) =>
+    page.evaluate((name) => {
+      const wb = (window as unknown as Win).__wb;
+      (wb.getMap() as unknown as Record<string, string>).mark = name;
+      (wb.getWorldMap() as unknown as Record<string, string>).mark = 'world';
+      return Array.from(wb.getMap()!.land).join('');
+    }, name);
+  const marks = () =>
+    page.evaluate(() => {
+      const wb = (window as unknown as Win).__wb;
+      return [(wb.getMap() as unknown as Record<string, string>).mark ?? null, (wb.getWorldMap() as unknown as Record<string, string>).mark ?? null];
+    });
+  const eastLand = await mark('east');
+  await pickMap(page, 'West');
+  await mark('west');
+  await pickMap(page, 'East');
+  expect(await marks()).toEqual([null, 'world']);
+  expect(await page.evaluate(() => Array.from((window as unknown as Win).__wb.getMap()!.land).join(''))).toBe(eastLand);
+
+  // Read back the same when the world opens again.
+  await page.reload();
+  await mapReady(page);
+  expect(itemsOf(await openWorld(page))).toEqual(items);
+  await expect(page.getByRole('status')).toHaveCount(0);
+
+  // An exported file has them in the world, as before, and no blobs for them; imported, they are stored apart again.
+  await home(page);
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export' }).click();
+  const file = info.outputPath((await downloading).suggestedFilename());
+  await (await downloading).saveAs(file);
+  const exported = await page.evaluate(async (text) => {
+    const o = JSON.parse(text);
+    return { itemsBlobs: o.blobs.filter((b: { id: string }) => b.id.endsWith('-items')).length, keys: o.world.regionalMaps.map((r: Record<string, unknown>) => 'itemsBlob' in r), icons: o.world.regionalMaps.map((r: { map: { icons: unknown[] } }) => r.map.icons.length) };
+  }, readFileSync(file, 'utf8'));
+  expect(exported).toEqual({ itemsBlobs: 0, keys: [false, false], icons: items.map((r) => (r.icons as unknown[]).length) });
+  await page.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('button', { name: 'Delete world' }).click();
+  await expect(page.getByText('Stored apart', { exact: true })).toHaveCount(0);
+  // (Given as its contents: the file's path has this test's title in it, with a curly apostrophe, which the file input does not take.)
+  await page.locator('input[type=file]').setInputFiles({ name: 'Stored apart.world.json', mimeType: 'application/json', buffer: readFileSync(file) });
+  await expect(page.getByText('Stored apart', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Open' }).click();
+  await mapReady(page);
+  expect(itemsOf(await openWorld(page))).toEqual(items);
+  await saved(page);
+  const restored = await page.evaluate(async (id) => {
+    const db = (window as unknown as Win).__wb.db;
+    const doc = (await db.readDoc(id))!.doc as { regionalMaps: { itemsBlob?: string; map: Record<string, unknown> }[] };
+    return Promise.all(doc.regionalMaps.map(async (r) => ({ inRecord: 'icons' in r.map, blob: !!r.itemsBlob && !!(await db.getBlob(id, r.itemsBlob)) })));
+  }, world.id);
+  expect(restored).toEqual([
+    { inRecord: false, blob: true },
+    { inRecord: false, blob: true },
+  ]);
+
+  // Written only when they change: a save after another change leaves the blobs alone (West's, taken out, stays out).
+  const westBlob = stored.regional[0].itemsBlob;
+  const rewritten = await page.evaluate(
+    async ({ id, blob }) => {
+      const wb = (window as unknown as Win).__wb;
+      await wb.db.deleteBlob(id, blob);
+      wb.renameWorld('Stored apart, renamed');
+      await wb.flushSaves();
+      return !!(await wb.db.getBlob(id, blob));
+    },
+    { id: world.id, blob: westBlob },
+  );
+  expect(rewritten).toBe(false);
+
+  // One that cannot be read: the world opens with that regional map's items left out, and says so.
+  await page.reload();
+  await mapReady(page);
+  await expect(page.getByRole('status')).toContainText('could not be read');
+  const after = itemsOf(await openWorld(page));
+  expect(after[0].icons).toEqual([]);
+  expect(after[1]).toEqual(items[1]);
+  await saved(page);
+  expect(await page.evaluate(async ({ id, blob }) => !!(await (window as unknown as Win).__wb.db.getBlob(id, blob)), { id: world.id, blob: westBlob })).toBe(true);
   expect(errors).toEqual([]);
 });

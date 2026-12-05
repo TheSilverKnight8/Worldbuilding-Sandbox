@@ -211,7 +211,9 @@ export async function openWorld(id: string) {
       unlock();
       return set({ open: { kind: 'missing', id } });
     }
-    const parsed = readWorld(stored.doc, stored.version);
+    const whole = await withItems(id, stored.doc);
+    if (stale()) return;
+    const parsed = readWorld(whole.doc, stored.version);
     if (!parsed.ok) {
       unlock();
       return set({ open: { kind: 'error', id, message: parsed.reason } });
@@ -259,9 +261,20 @@ export async function openWorld(id: string) {
     }
     set({ open: { kind: 'ready', world }, save: { state: 'saved' }, mapKey: WORLD_MAP, makingRegional: false });
     emitMap('all');
+    // The regional maps' items read from their own blobs are saved as they are. Those that were not
+    // (in the record, from an imported file; or unreadable), and all of them when the world was
+    // saved in an older format, are written to their blobs at the next save.
+    let itemsToWrite = false;
+    for (const r of world.regionalMaps) {
+      if (stored.version === FORMAT_VERSION && whole.fromBlob.has(r.id)) savedItems.set(r.id, itemsOf(r.map));
+      else itemsToWrite = true;
+    }
     // A world saved by an older version of the app is saved again in the current format.
-    if (stored.version < FORMAT_VERSION || lostMap || seeded || riversFitted) markDirty();
-    if (lostMap) set({ notice: 'Part of this map’s stored data could not be read and was reset.' });
+    if (stored.version < FORMAT_VERSION || lostMap || seeded || riversFitted || itemsToWrite) markDirty();
+    const notices: string[] = [];
+    if (lostMap) notices.push('Part of this map’s stored data could not be read and was reset.');
+    if (whole.lost) notices.push(`The icons, rivers, roads and text of ${whole.lost === 1 ? 'a regional map' : `${whole.lost} regional maps`} could not be read.`);
+    if (notices.length) set({ notice: notices.join(' ') });
     // The map shown last time, if it was a regional map that is still there.
     const last = lastMapFor(id).get();
     if (last && last !== WORLD_MAP && world.regionalMaps.some((r) => r.id === last)) await openMap(last);
@@ -279,6 +292,7 @@ export async function closeWorld() {
   loadedMaps.clear();
   loadingMaps.clear();
   dirtyLayers.clear();
+  savedItems.clear();
   if (state.open.kind !== 'none') set({ open: { kind: 'none' }, notice: null, mapKey: WORLD_MAP, makingRegional: false });
 }
 
@@ -328,17 +342,23 @@ export function flushSaves(): Promise<void> {
     const info = mapInfoOf(doc, key);
     if (data && info) blobs.push(...layerBlobs(doc.id, info, data));
   }
+  // The regional maps' items go in their own blobs, those changed since the last save only.
+  const items = changedItems(doc);
+  for (const c of items) blobs.push(c.blob);
   dirty = false;
   dirtyLayers.clear();
+  savingLayers = new Set(saved);
   flushing = (async () => {
     try {
-      await saveWorld(metaOf(doc), { id: doc.id, version: FORMAT_VERSION, doc }, blobs);
+      await saveWorld(metaOf(doc), { id: doc.id, version: FORMAT_VERSION, doc: storedForm(doc) }, blobs);
+      for (const c of items) savedItems.set(c.id, c.refs);
       set({ save: { state: dirty ? 'saving' : 'saved' } });
     } catch (e) {
       dirty = true;
       for (const key of saved) dirtyLayers.add(key);
       set({ save: { state: 'error', message: storageMessage(e) } });
     } finally {
+      savingLayers = new Set();
       flushing = null;
     }
   })();
@@ -349,6 +369,87 @@ export function hasUnsavedChanges() {
   return dirty || flushing !== null;
 }
 
+// ---------------------------------------------------------------- regional maps' items, stored apart
+
+// A regional map's icons, rivers, cliffs, text, roads and decorations are a copy of the world
+// map's, and on a dense world map they are large. They are stored apart from the world's record
+// (Caleb, after size testing): each regional map's in a blob of its own, written when the regional
+// map is made and again only when they change (an entry deleted takes its links off), so a save
+// stays as quick with many regional maps as with none. In the record a regional map has them
+// left out and the blob's ID (`itemsBlob`); they are put back before the world is read
+// (`withItems`), so the world is upgraded whole, and an exported file has them in the world as
+// before. They are always written with the record in the format it is saved in.
+
+const ITEM_FIELDS = ['icons', 'hiddenAuto', 'rivers', 'cliffs', 'texts', 'roads', 'decorations'] as const;
+
+/** The blob a regional map's items are stored in. */
+const itemsBlobOf = (map: MapInfo) => `${map.landBlob}-items`;
+
+/** Each regional map's items as last saved (the lists themselves: a change to one makes a new list). */
+const savedItems = new Map<string, unknown[]>();
+
+const itemsOf = (map: MapInfo): unknown[] => ITEM_FIELDS.map((f) => map[f]);
+
+/** The regional maps whose items changed since they were last saved, with their blobs. */
+function changedItems(doc: WorldDoc) {
+  const out: { id: string; refs: unknown[]; blob: WorldBlob }[] = [];
+  for (const r of doc.regionalMaps) {
+    const refs = itemsOf(r.map);
+    const last = savedItems.get(r.id);
+    if (last && last.every((v, i) => v === refs[i])) continue;
+    const body: Record<string, unknown> = { version: FORMAT_VERSION };
+    ITEM_FIELDS.forEach((f, i) => (body[f] = refs[i]));
+    out.push({ id: r.id, refs, blob: { worldId: doc.id, id: itemsBlobOf(r.map), type: 'application/json', data: new Blob([JSON.stringify(body)], { type: 'application/json' }) } });
+  }
+  return out;
+}
+
+/** The world as it is stored: its regional maps without their items, which are in their blobs. */
+function storedForm(doc: WorldDoc): unknown {
+  if (!doc.regionalMaps.length) return doc;
+  return {
+    ...doc,
+    regionalMaps: doc.regionalMaps.map((r) => {
+      const map: Partial<MapInfo> = { ...r.map };
+      for (const f of ITEM_FIELDS) delete map[f];
+      return { ...r, map, itemsBlob: itemsBlobOf(r.map) };
+    }),
+  };
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * A world as stored, with each regional map's items put back from its blob, ready to read. Also
+ * the IDs of those blobs, the regional maps whose items came from them, and how many could not
+ * be read (left without items).
+ */
+async function withItems(worldId: string, raw: unknown) {
+  const blobs = new Set<string>();
+  const fromBlob = new Set<string>();
+  let lost = 0;
+  if (!isObj(raw) || !Array.isArray(raw.regionalMaps)) return { doc: raw, blobs, fromBlob, lost };
+  const regionalMaps = await Promise.all(
+    raw.regionalMaps.map(async (item: unknown) => {
+      if (!isObj(item) || !isObj(item.map) || typeof item.itemsBlob !== 'string') return item;
+      blobs.add(item.itemsBlob);
+      try {
+        const b = await getBlob(worldId, item.itemsBlob);
+        const v: unknown = b ? JSON.parse(await b.data.text()) : null;
+        if (!isObj(v)) throw new Error('unreadable');
+        const map = { ...item.map };
+        for (const f of ITEM_FIELDS) map[f] = v[f];
+        if (typeof item.id === 'string') fromBlob.add(item.id);
+        return { ...item, map };
+      } catch {
+        lost++;
+        return item;
+      }
+    }),
+  );
+  return { doc: { ...raw, regionalMaps }, blobs, fromBlob, lost };
+}
+
 // ---------------------------------------------------------------- export and import
 
 export async function exportWorld(id: string): Promise<Result> {
@@ -357,9 +458,11 @@ export async function exportWorld(id: string): Promise<Result> {
   try {
     const stored = await readDoc(id);
     if (!stored) return { ok: false, reason: 'The world was not found in storage.' };
-    const parsed = readWorld(stored.doc, stored.version);
+    // The regional maps' items go back in the world in the file, and their blobs are left out.
+    const whole = await withItems(id, stored.doc);
+    const parsed = readWorld(whole.doc, stored.version);
     if (!parsed.ok) return { ok: false, reason: parsed.reason };
-    const blobs = await listBlobs(id);
+    const blobs = (await listBlobs(id)).filter((b) => !whole.blobs.has(b.id));
     download(await exportFile(parsed.data, blobs), exportFileName(parsed.data.name));
     return { ok: true, value: undefined };
   } catch (e) {
@@ -413,6 +516,8 @@ const loadedMaps = new Map<string, MapData>();
 const loadingMaps = new Map<string, Promise<MapData | null>>();
 /** The maps whose land, biomes, elevation or regions changed since the last save. */
 const dirtyLayers = new Set<string>();
+/** The maps whose land, biomes, elevation or regions are being saved (put back in dirtyLayers if the save fails). */
+let savingLayers = new Set<string>();
 
 /** A map's grids, as blobs to store. */
 function layerBlobs(worldId: string, info: MapInfo, data: MapData): WorldBlob[] {
@@ -553,6 +658,8 @@ export async function openMap(key: string): Promise<Result> {
   // A regional map's box is chosen on the world map: showing another map stops choosing it.
   set({ mapKey: key, ...(key !== WORLD_MAP ? { makingRegional: false } : {}) });
   lastMapFor(doc.id).set(key === WORLD_MAP ? null : key);
+  // Only the world map and the map shown stay loaded (Caleb, after size testing); another is read again when needed. One not saved yet stays until it is.
+  for (const k of [...loadedMaps.keys()]) if (k !== WORLD_MAP && k !== key && !dirtyLayers.has(k) && !savingLayers.has(k)) loadedMaps.delete(k);
   emitMap('all');
   return { ok: true, value: undefined };
 }
@@ -580,10 +687,11 @@ export async function deleteRegionalMap(key: string) {
   dirtyLayers.delete(key);
   updateWorld((d) => ({ ...d, regionalMaps: d.regionalMaps.filter((m) => m.id !== key) }));
   await flushSaves();
+  savedItems.delete(key);
   const m = r.map;
   // Its polygons are the world map's, kept for both (and for the other regional maps).
   const shared = new Set([doc.map?.graphBlob, ...doc.regionalMaps.filter((o) => o.id !== key).map((o) => o.map.graphBlob)]);
-  const ids = [m.graphBlob, m.landBlob, m.biomeBlob, m.elevationBlob, ...REGION_LAYERS.map((l) => m.regions[l].blob)].filter((id) => !shared.has(id));
+  const ids = [m.graphBlob, m.landBlob, m.biomeBlob, m.elevationBlob, ...REGION_LAYERS.map((l) => m.regions[l].blob), itemsBlobOf(m)].filter((id) => !shared.has(id));
   for (const id of ids) await deleteBlob(doc.id, id).catch(() => undefined);
   void refreshStorage();
 }
