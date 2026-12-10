@@ -959,6 +959,32 @@ Caleb's answer, after these measurements:
 | Stored apart (`CITY_FIELDS` in `src/lib/store.ts`) | A city map's streets, squares, walls, fields and trees go in its blob with its buildings and ground, written only when one of them changes. The record keeps the landmarks (they link to entries: deleting an entry takes the links off without reading any blob), the districts (about 37 KB at 40,000 people), the text and the decorations. Format 15 was not released, so it is not raised; a blob written before this (buildings and ground only) is read with the rest from the record and written whole at the next save. |
 | Only the map shown in memory (`loadCity`, `unloadHidden`, `cityLoaded` in `src/lib/store.ts`) | When a world opens, only the city map shown last is read whole; the others keep what is in the record (landmarks, districts, text, decorations) with the rest empty. Showing one reads its blob ("Opening the city map…" meanwhile). One shown before is let go of when another map is shown, once its changes are saved. One not in memory is never saved (its blob stays as it is) and is not changed by hand. A world in an older format and an exported file are read whole. The undo history of a city map edited is kept while the app is open, as before, so what it holds stays in memory too. Which map a world shows when it opens is kept by the world's ID, so an exported world imported back into the same browser opens on the map shown last. |
 
+**Measured again** after the four, with the same scripts on the same machine (before → after):
+
+| People | First drawing | Drawn at the opening zoom | A house added, shown | Whole map drawn again |
+| --- | --- | --- | --- | --- |
+| 2,500 | 0.16 → 0.15 s | 103 → 90 ms | 105 → 88 ms | 55 → 49 ms |
+| 15,000 | 0.45 → 0.37 s | 142 → 105 ms | 156 → 131 ms | 0.22 → 0.22 s |
+| 40,000 | 2.1 → 0.95 s | 245 → 109 ms | 279 → 152 ms | 0.70 → 0.68 s |
+| 100,000 | 5.4 → 1.8 s | 407 → 125 ms | 508 → 227 ms | 1.3 → 1.3 s |
+| 250,000 | 20 → 3.7 s | 832 → 126 ms | 1.1 s → 461 ms | 2.8 → 2.7 s |
+| 12,000, twice the first size | 19 → 1.6 s | 363 → 110 ms | 344 → 121 ms | 1.4 → 1.4 s |
+| 40,000, the largest size | 627 → 6.8 s | 1.5 s → 131 ms | 1.5 s → 197 ms | 6.5 → 5.8 s |
+
+While the view moves, nothing is drawn now (the last drawing is moved and scaled), so a pan or a zoom no longer slows with the map's size (not timed frame by frame here); the drawing at the end is the "opening zoom" column when close in. The whole map drawn again has not changed: when all of a big city map is in view, drawing it once the view stops takes as long as before, and the page does not answer meanwhile (1.3 s at 100,000 people, 2.7 s at 250,000, 5.8 s for 40,000 on the largest ground). The picture behind the drawing is drawn as long, in idle time, after a change to what it shows.
+
+| | 200 mixed | 50 cities of 40,000 |
+| --- | --- | --- |
+| A save after a change | 201 → 28 ms | 550 → 63 ms |
+| A save after a city map edit | 209 → 98 ms | 576 → 214 ms (307 ms in a second run) |
+| Record | 7.4 → 0.78 MB | 20.4 → 1.9 MB |
+| City blobs (all stored the same: what left the record) | 23 → 29.6 MB | 68.7 → 87.2 MB |
+| Opening (the data) | 584 → 33 ms | 1.4 s → 62 ms |
+| Memory (JavaScript) | 115 → 21 MB | 390 → 29 MB |
+| Opened from its address to the map shown | 1.1 → 0.58 s | 2.8 → 0.64 s |
+| Another city map shown (now read from storage first, timed until drawn) | 0.32 → 0.27 s (12,000 people) | 1.0 → 0.37 s |
+| Exported / imported | 1.1 / 1.3 s → 1.2 / 1.3 s (32 MB) | 3.1 / 4.0 s → 3.4 / 3.9 s (91 MB) |
+
 ## District names kept apart (after part 3)
 
 At part 3's checkpoint two pairs of district names ran into each other on a generated city ("Scholars' Quarter" and "Old Town", "Castle" and "Merchants' Quarter"). Looked into before asking Caleb: each name went where its district had the most room (the spot farthest from its border), at a size from its district's area, and was never checked against the other names; long names are often wider than their district. Part 3 had not caused it: the same 56 generated towns (2,500 to 40,000 people, some on a coast or a river), laid out with the code from before part 3 and with part 3's, gave the same names in the same places, five towns with a pair of names over each other or touching (measured as boxes: the letters' height and width, with a little room), all cities of 25,000 people or more. Caleb's answer:
