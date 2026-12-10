@@ -407,8 +407,9 @@ export function generateCity(input: CityInput): CityLayout {
   const R = townRadius(kind, population);
   const C: P = [S / 2, S / 2];
   const dense = DENSE.includes(kind);
-  const walled = kind === 'walled-city';
   const ruins = kind === 'ruins';
+  // Ruins have a town wall too (Caleb), broken.
+  const walled = kind === 'walled-city' || ruins;
   // Blocks: the wards between streets, in meters across.
   const b = kind === 'farm' ? 45 : Math.max(dense ? 48 : 40, Math.min(85, R * 0.28));
 
@@ -755,7 +756,7 @@ export function generateCity(input: CityInput): CityLayout {
     for (const seq of chainEdges(p, ids)) streets.push({ id: newId(), kind: k, points: toPoints(seq), width: k === 'road' ? ROAD_WIDTH : STREET_WIDTH });
   }
 
-  // ---- Walls: round a walled city's edge (not along the water), and round a castle.
+  // ---- Walls: round a walled city's (or ruins') edge (not along the water), and round a castle.
   const walls: CityWall[] = [];
   if (walled) {
     const boundary: number[] = [];
@@ -815,6 +816,59 @@ export function generateCity(input: CityInput): CityLayout {
           }
         }
         walls.push({ id: newId(), points: pts, closed: isClosed, towers: towersAlong(pts, isClosed, gates, 70), gates });
+      }
+    }
+  }
+  if (ruins) {
+    // Ruins' wall broken (Caleb): stretches standing with gaps between, some of the towers fallen; a gate stays only where its stretch does.
+    const whole = walls.splice(0);
+    for (const w of whole) {
+      const along: number[] = [0];
+      for (let i = 1; i < w.points.length; i++) along.push(along[i - 1] + Math.hypot(w.points[i][0] - w.points[i - 1][0], w.points[i][1] - w.points[i - 1][1]));
+      const L = along[along.length - 1];
+      const at = (s: number): P => {
+        let i = 1;
+        while (i < along.length - 1 && along[i] < s) i++;
+        const t = (s - along[i - 1]) / (along[i] - along[i - 1] || 1);
+        const a = w.points[i - 1];
+        const b = w.points[i];
+        return [round1(a[0] + (b[0] - a[0]) * t), round1(a[1] + (b[1] - a[1]) * t)];
+      };
+      const sOf = (x: number, y: number) => {
+        let best = 0;
+        let bestD = Infinity;
+        for (let i = 1; i < w.points.length; i++) {
+          const a = w.points[i - 1];
+          const b = w.points[i];
+          const l = along[i] - along[i - 1] || 1;
+          const t = Math.max(0, Math.min(1, ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1])) / (l * l)));
+          const d = Math.hypot(a[0] + (b[0] - a[0]) * t - x, a[1] + (b[1] - a[1]) * t - y);
+          if (d < bestD) {
+            bestD = d;
+            best = along[i - 1] + l * t;
+          }
+        }
+        return best;
+      };
+      for (let s = -rand() * 20; s < L; ) {
+        const s0 = Math.max(0, s);
+        const s1 = Math.min(L, s + 14 + rand() * 36);
+        s = s1 + 8 + rand() * 16;
+        if (s1 - s0 < 5) continue;
+        const pts: P[] = [at(s0)];
+        for (let i = 0; i < w.points.length; i++) if (along[i] > s0 && along[i] < s1) pts.push(w.points[i]);
+        pts.push(at(s1));
+        const on = (x: number, y: number, margin: number) => {
+          const v = sOf(x, y);
+          return v >= s0 + margin && v <= s1 - margin;
+        };
+        walls.push({
+          id: newId(),
+          points: pts,
+          closed: false,
+          towers: w.towers.filter(([x, y]) => on(x, y, 0) && rand() < 0.55),
+          gates: w.gates.filter((g) => on(g.x, g.y, 7)),
+        });
       }
     }
   }
@@ -1364,20 +1418,16 @@ export function generateCity(input: CityInput): CityLayout {
   const clearTrees = trees.filter((t) => !under(t.x, t.y));
 
   // ---- Ruins (Caleb: laid out like any town, then drawn ruined): about three buildings in ten gone,
-  // trees grown up where some of them stood; most of the rest roofless, their walls broken (drawn so);
-  // a few still roofed. Trees in the streets too.
-  let standing = clear;
+  // their foundations left (Caleb), trees grown up on some of them; most of the rest roofless, their
+  // walls broken (drawn so); a few still roofed. Trees in the streets too.
   if (ruins) {
-    standing = [];
     for (const bl of clear) {
       const r = rand();
       if (r < 0.3) {
+        bl.gone = true;
         const [x, y] = centroid(bl.points);
-        if (rand() < 0.45 && !under(x, y)) clearTrees.push({ x: round1(x), y: round1(y), r: round1(2.5 + rand() * 2.5) });
-        continue;
-      }
-      if (r < 0.85) bl.roofless = true;
-      standing.push(bl);
+        if (rand() < 0.3 && !under(x, y)) clearTrees.push({ x: round1(x), y: round1(y), r: round1(2.5 + rand() * 2.5) });
+      } else if (r < 0.85) bl.roofless = true;
     }
     for (const st of streets) {
       const pts = st.points;
@@ -1414,7 +1464,7 @@ export function generateCity(input: CityInput): CityLayout {
     trees: clearTrees,
     texts: [],
     decorations: [],
-    buildings: standing,
+    buildings: clear,
     ground,
   };
 }

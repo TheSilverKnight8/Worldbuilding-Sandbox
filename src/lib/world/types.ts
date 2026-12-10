@@ -238,11 +238,12 @@ export interface CityTree {
   r: number;
 }
 
-/** A building's plan (its corners), the district it is in, and, in ruins, whether its roof has gone. */
+/** A building's plan (its corners), the district it is in, and, in ruins, whether its roof has gone, or the whole building, its foundations left. */
 export interface CityBuilding {
   points: CityPoint[];
   district?: string;
   roofless?: boolean;
+  gone?: boolean;
 }
 
 /** The ground at the city's scale, made from the world map when the city map is made. */

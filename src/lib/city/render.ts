@@ -84,8 +84,8 @@ interface Prepared {
   bridges: Path2D;
   bridgeEdges: Path2D;
   buildings: { plans: Path2D; byShade: Path2D[]; shaded: Path2D; ridges: Path2D; hatch: Path2D };
-  /** Roofless buildings (in ruins): their floors, broken walls (a line along the plan, inside it), rubble, and what grows in them; and what grows in the streets. */
-  ruined: { floors: Path2D; walls: Path2D; rubble: Path2D; growth: Path2D; streets: Path2D; tufts: Path2D } | null;
+  /** Ruins: roofless buildings' floors and broken walls (a line along the plan, inside it), gone ones' foundations, rubble (by the buildings' and the town wall's gaps), what grows in them, and what grows in the streets. */
+  ruined: { floors: Path2D; walls: Path2D; foundations: Path2D; rubble: Path2D; growth: Path2D; streets: Path2D; tufts: Path2D } | null;
   walls: { line: Path2D; towers: Path2D; gates: Path2D };
   districts: { color: string; path: Path2D; label: MapText }[];
   contours: { minor: Path2D; major: Path2D };
@@ -156,8 +156,60 @@ function tuft(path: Path2D, x: number, y: number, h: number, k: number) {
   }
 }
 
-/** The thickness of a ruined building's walls, in meters. */
+/** The thickness of a ruined building's walls, and of a gone one's foundations, in meters. */
 const RUIN_WALL = 0.8;
+const FOUNDATION = 0.55;
+
+/**
+ * A plan's sides broken, as lines `inset` inside it: along each side pieces gone at random (the
+ * corners, the strongest, last; about `keep` of the rest standing), sometimes most of a side; stones
+ * fallen by the gaps when `stones` is given. The same each time for the same `k`.
+ */
+function brokenSides(out: Path2D, stones: Path2D | null, pts: P[], inset: number, keep: number, k: number) {
+  const sides = insetSides({ pts, labels: pts.map(() => 0) }, () => inset).pts;
+  const inner = sides.length >= 3 ? [...sides, sides[0]] : [];
+  const fallen = hash(k + 1) < 0.3 ? Math.floor(hash(k + 2) * pts.length) : -1;
+  for (let e = 0; e + 1 < inner.length; e++) {
+    const a = inner[e];
+    const z = inner[e + 1];
+    const l = Math.hypot(z[0] - a[0], z[1] - a[1]);
+    if (l < 0.5) continue;
+    const keepShare = e === fallen ? keep / 4 : keep;
+    let from = -1;
+    const at = (t: number): P => [a[0] + ((z[0] - a[0]) * t) / l, a[1] + ((z[1] - a[1]) * t) / l];
+    const end = (t: number) => {
+      if (from < 0) return;
+      const p0 = at(from);
+      const p1 = at(t);
+      out.moveTo(p0[0], p0[1]);
+      out.lineTo(p1[0], p1[1]);
+      from = -1;
+    };
+    let j = 0;
+    for (let t = 0; t < l; j++) {
+      const step = Math.min(l - t, 1.2 + hash(k + e * 13 + j) * 2.8);
+      const corner = t < 1 || t + step > l - 1;
+      const stands = corner ? hash(k + e * 17 + j + 5) < 0.92 : hash(k + e * 19 + j + 3) < keepShare;
+      if (stands && from < 0) from = t;
+      if (!stands) {
+        end(t);
+        if (stones) {
+          // Stones fallen from the gap, to one side or the other.
+          const [mx, my] = at(t + step / 2);
+          for (let q = 0; q < 2; q++) {
+            const h = hash(k + e * 23 + j * 3 + q);
+            const sz = 0.35 + h * 0.4;
+            const ox = (hash(k + e * 29 + j * 5 + q) - 0.5) * 2.4;
+            const oy = (hash(k + e * 31 + j * 7 + q) - 0.5) * 2.4;
+            stones.rect(mx + ox - sz / 2, my + oy - sz / 2, sz, sz * (0.7 + h * 0.5));
+          }
+        }
+      }
+      t += step;
+    }
+    end(l);
+  }
+}
 
 /** A polygon's corners clockwise on screen. */
 const cw = (pts: P[]): P[] => {
@@ -323,60 +375,26 @@ function prepare(city: CityMap): Prepared {
   const shaded = new Path2D();
   const ridges = new Path2D();
   const hatch = new Path2D();
-  const ruinedOn = city.buildings.some((b) => b.roofless) || city.kind === 'ruins';
+  const ruinedOn = city.buildings.some((b) => b.roofless || b.gone) || city.kind === 'ruins';
+  const foundations = new Path2D();
   const floors = new Path2D();
   const ruinWalls = new Path2D();
   const rubble = new Path2D();
   const growth = new Path2D();
   city.buildings.forEach((b, i) => {
     const pts = cw(b.points);
+    if (b.gone) {
+      // Gone: its foundations, low and broken, in the grass.
+      brokenSides(foundations, null, pts, FOUNDATION / 2, 0.6, i * 97);
+      const [gx, gy] = centroid(pts);
+      for (let q = 0; q < 2; q++) tuft(tufts, gx + (hash(i * 97 + 50 + q) - 0.5) * 4, gy + (hash(i * 97 + 60 + q) - 0.5) * 4, 0.7 + hash(i * 97 + 70 + q) * 0.4, i * 97 + q * 3);
+      return;
+    }
     if (b.roofless) {
-      // Its floor, and its walls broken: along each side, inside the plan, pieces gone at random
-      // (the corners, the strongest, last), sometimes most of a side; rubble by the gaps; and
-      // grass or a bush grown up inside some.
+      // Its floor, and its walls broken; grass or a bush grown up inside some.
       line(floors, pts, true);
-      const sides = insetSides({ pts, labels: pts.map(() => 0) }, () => RUIN_WALL / 2).pts;
-      const inner = sides.length >= 3 ? [...sides, sides[0]] : [];
       const k = i * 97;
-      const fallen = hash(k + 1) < 0.3 ? Math.floor(hash(k + 2) * pts.length) : -1;
-      for (let e = 0; e + 1 < inner.length; e++) {
-        const a = inner[e];
-        const z = inner[e + 1];
-        const l = Math.hypot(z[0] - a[0], z[1] - a[1]);
-        if (l < 0.5) continue;
-        const keepShare = e === fallen ? 0.18 : 0.72;
-        let from = -1;
-        const at = (t: number): P => [a[0] + ((z[0] - a[0]) * t) / l, a[1] + ((z[1] - a[1]) * t) / l];
-        const end = (t: number) => {
-          if (from < 0) return;
-          const p0 = at(from);
-          const p1 = at(t);
-          ruinWalls.moveTo(p0[0], p0[1]);
-          ruinWalls.lineTo(p1[0], p1[1]);
-          from = -1;
-        };
-        let j = 0;
-        for (let t = 0; t < l; j++) {
-          const step = Math.min(l - t, 1.2 + hash(k + e * 13 + j) * 2.8);
-          const corner = t < 1 || t + step > l - 1;
-          const stands = corner ? hash(k + e * 17 + j + 5) < 0.92 : hash(k + e * 19 + j + 3) < keepShare;
-          if (stands && from < 0) from = t;
-          if (!stands) {
-            end(t);
-            // Stones fallen from the gap, to one side or the other.
-            const [mx, my] = at(t + step / 2);
-            for (let q = 0; q < 2; q++) {
-              const h = hash(k + e * 23 + j * 3 + q);
-              const sz = 0.35 + h * 0.4;
-              const ox = (hash(k + e * 29 + j * 5 + q) - 0.5) * 2.4;
-              const oy = (hash(k + e * 31 + j * 7 + q) - 0.5) * 2.4;
-              rubble.rect(mx + ox - sz / 2, my + oy - sz / 2, sz, sz * (0.7 + h * 0.5));
-            }
-          }
-          t += step;
-        }
-        end(l);
-      }
+      brokenSides(ruinWalls, rubble, pts, RUIN_WALL / 2, 0.72, k);
       const [gx, gy] = centroid(pts);
       if (hash(k + 41) < 0.45) clump(growth, gx + (hash(k + 42) - 0.5) * 2, gy + (hash(k + 43) - 0.5) * 2, Math.min(2.6, 0.8 + hash(k + 44) * 2), k + 45);
       for (let q = 0; q < 3; q++) tuft(tufts, gx + (hash(k + 50 + q) - 0.5) * 4, gy + (hash(k + 60 + q) - 0.5) * 4, 0.7 + hash(k + 70 + q) * 0.4, k + q * 3);
@@ -465,6 +483,27 @@ function prepare(city: CityMap): Prepared {
       cur.push(b);
     }
     flush();
+    if (city.kind === 'ruins' && !w.closed && w.points.length >= 2) {
+      // Ruins: the wall's stones fallen at each broken end.
+      const k = Math.round(w.points[0][0] * 31 + w.points[0][1] * 17);
+      for (const [q, r] of [
+        [w.points[0], w.points[1]],
+        [w.points[w.points.length - 1], w.points[w.points.length - 2]],
+      ] as [P, P][]) {
+        const l = Math.hypot(r[0] - q[0], r[1] - q[1]) || 1;
+        const ux = (r[0] - q[0]) / l;
+        const uy = (r[1] - q[1]) / l;
+        for (let j = 0; j < 7; j++) {
+          const h = hash(k + j * 7 + (q === w.points[0] ? 0 : 3));
+          const out = -0.5 - hash(k + j * 11 + 1) * 3.5;
+          const side = (hash(k + j * 13 + 2) - 0.5) * 6;
+          const sz = 0.5 + h * 0.8;
+          const x = q[0] + ux * out - uy * side;
+          const y = q[1] + uy * out + ux * side;
+          rubble.rect(x - sz / 2, y - sz / 2, sz, sz * (0.7 + h * 0.5));
+        }
+      }
+    }
     for (const t of w.towers) {
       towers.moveTo(t[0] + 4.2, t[1]);
       towers.arc(t[0], t[1], 4.2, 0, Math.PI * 2);
@@ -574,7 +613,7 @@ function prepare(city: CityMap): Prepared {
     bridges,
     bridgeEdges,
     buildings: { plans, byShade, shaded, ridges, hatch },
-    ruined: ruinedOn ? { floors, walls: ruinWalls, rubble, growth, streets: streetGrowth, tufts } : null,
+    ruined: ruinedOn ? { floors, walls: ruinWalls, foundations, rubble, growth, streets: streetGrowth, tufts } : null,
     walls: { line: wallLine, towers, gates },
     districts,
     contours: { minor, major },
@@ -879,6 +918,18 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
       ctx.stroke(ru.tufts);
       ctx.globalAlpha = 1;
     }
+    // Gone buildings' foundations, low in the grass.
+    ctx.lineCap = 'butt';
+    ctx.globalAlpha = atlas ? 0.55 : 0.45;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = FOUNDATION + lw(0.2, 0.6);
+    ctx.stroke(ru.foundations);
+    ctx.globalAlpha = atlas ? 0.9 : 0.8;
+    ctx.strokeStyle = stone;
+    ctx.lineWidth = Math.max(FOUNDATION * 0.3, FOUNDATION - lw(0.2, 0.6));
+    ctx.stroke(ru.foundations);
+    ctx.globalAlpha = 1;
+    ctx.lineCap = 'round';
     ctx.fillStyle = stone;
     ctx.fill(ru.rubble);
     ctx.strokeStyle = ink;

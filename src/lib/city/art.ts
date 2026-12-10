@@ -431,7 +431,8 @@ function breakLine(r: Rng, w: number, g: number, walls: number): { line: Pt[]; k
     x += w * (0.04 + r() * 0.09);
     pts.push([x, y]);
     const dy = (r() - 0.5) * walls * 0.45;
-    y = Math.min(g - walls * 0.25, Math.max(g - walls * 1.35, y + dy));
+    // Never above the walls' top, so no roof is left standing.
+    y = Math.min(g - walls * 0.25, Math.max(g - walls * 0.95, y + dy));
     pts.push([x, y]);
   }
   return { line: pts, kept: [...pts, [x1, g + w], [x0, g + w]] };

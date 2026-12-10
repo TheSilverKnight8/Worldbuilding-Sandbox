@@ -144,7 +144,7 @@ export function CityView({ world, city }: { world: WorldDoc; city: CityMap }) {
             <span className="mx-2 text-line">|</span>
             {city.population.toLocaleString()} people
             <span className="mx-2 text-line">|</span>
-            {city.buildings.length.toLocaleString()} buildings
+            {city.buildings.filter((b) => !b.gone).length.toLocaleString()} buildings
           </span>
         )}
       </div>

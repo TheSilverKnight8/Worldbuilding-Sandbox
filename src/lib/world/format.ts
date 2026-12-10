@@ -309,6 +309,7 @@ function readCityMaps(v: unknown, records: Record<string, WorldRecord>): CityMap
         const b: CityBuilding = { points: readPoints(x.points, 64) };
         if (isStr(x.district)) b.district = x.district;
         if (x.roofless === true) b.roofless = true;
+        if (x.gone === true) b.gone = true;
         return b;
       })
       .filter((b) => b.points.length >= 3);

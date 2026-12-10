@@ -149,7 +149,7 @@ export function CityMaker({ world, settlement }: { world: WorldDoc; settlement: 
         </div>
       </div>
       <div className="flex h-8 shrink-0 items-center gap-4 border-t border-line bg-surface px-3 text-xs text-muted">
-        {preview.buildings.length.toLocaleString()} buildings
+        {preview.buildings.filter((b) => !b.gone).length.toLocaleString()} buildings
       </div>
     </div>
   );

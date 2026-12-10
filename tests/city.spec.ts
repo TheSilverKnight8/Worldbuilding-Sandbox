@@ -62,7 +62,7 @@ test('worlds from before format 15 get no city maps; stored city maps are read b
       trees: [{ x: 1, y: 1, r: 3 }],
       texts: [],
       decorations: [],
-      buildings: [{ points: [[0, 0], [5, 0], [5, 5], [0, 5]] }],
+      buildings: [{ points: [[0, 0], [5, 0], [5, 5], [0, 5]] }, { points: [[0, 0], [5, 0], [5, 5]], roofless: true }, { points: [[0, 0], [5, 0], [5, 5]], gone: true, roofless: 'yes' }],
       ground: { elevation: { cols: 2, rows: 2, values: [1, 2, 3, 4] }, water: [], rivers: [], color: '#a9c070' },
     };
     const kept = F.readWorld(
@@ -85,12 +85,12 @@ test('worlds from before format 15 get no city maps; stored city maps are read b
     return {
       current: F.FORMAT_VERSION,
       old: old.ok ? old.data.cityMaps : old.reason,
-      kept: kept.ok ? kept.data.cityMaps.map((c) => ({ id: c.id, kind: c.kind, roof: c.roof, water: c.water, landmarks: c.landmarks.map((l) => l.entry ?? null), buildings: c.buildings.length, values: c.ground.elevation.values })) : kept.reason,
+      kept: kept.ok ? kept.data.cityMaps.map((c) => ({ id: c.id, kind: c.kind, roof: c.roof, water: c.water, landmarks: c.landmarks.map((l) => l.entry ?? null), buildings: c.buildings.map((b) => `${b.roofless ? 'roofless' : ''}${b.gone ? 'gone' : ''}`), values: c.ground.elevation.values })) : kept.reason,
     };
   });
   expect(out.current).toBeGreaterThanOrEqual(15);
   expect(out.old).toEqual([]);
-  expect(out.kept).toEqual([{ id: 'c1', kind: 'walled-city', roof: '#123456', water: [{ kind: 'river', side: 90, flow: 180, width: 30 }], landmarks: ['l1', null], buildings: 1, values: [1, 2, 3, 4] }]);
+  expect(out.kept).toEqual([{ id: 'c1', kind: 'walled-city', roof: '#123456', water: [{ kind: 'river', side: 90, flow: 180, width: 30 }], landmarks: ['l1', null], buildings: ['', 'roofless', 'gone'], values: [1, 2, 3, 4] }]);
 });
 
 test('a settlement’s city map is made from its page, kept, listed and shown in the Map view, and stored apart', async ({ page }, info) => {
@@ -274,8 +274,10 @@ test('the app places landmarks by the settlement’s kind, clear of the plans, a
       const kinds = layout.landmarks.map((l) => l.kind).sort();
       // No plan building stands where a landmark is.
       const covered = layout.landmarks.filter((l) => layout.buildings.some((b) => geo.inside(b.points, l.x, l.y))).length;
+      const all = Math.max(1, layout.buildings.length);
+      const gone = layout.buildings.filter((b) => b.gone).length;
       const roofless = layout.buildings.filter((b) => b.roofless).length;
-      result[c.kind] = { kinds, covered, roofless: roofless / Math.max(1, layout.buildings.length), furrows: layout.fields.filter((f) => f.furrows !== undefined).length };
+      result[c.kind] = { kinds, covered, gone: gone / all, roofless: roofless / Math.max(1, all - gone), furrows: layout.fields.filter((f) => f.furrows !== undefined).length, walls: layout.walls.length, open: layout.walls.every((w) => !w.closed) };
       if (c.kind === 'ruins') {
         // Drawn in both looks without errors.
         const canvas = document.createElement('canvas');
@@ -287,7 +289,7 @@ test('the app places landmarks by the settlement’s kind, clear of the plans, a
     }
     return result;
   });
-  type Case = { kinds: string[]; covered: number; roofless: number; furrows: number };
+  type Case = { kinds: string[]; covered: number; gone: number; roofless: number; furrows: number; walls: number; open: boolean };
   const r = out as Record<string, Case>;
   for (const c of Object.values(r)) expect(c.covered).toBe(0);
   // Towns: a monument in the square, a temple by the market.
@@ -303,12 +305,19 @@ test('the app places landmarks by the settlement’s kind, clear of the plans, a
   expect(r.castle.kinds).toEqual(['castle']);
   expect(r.farm.kinds).toEqual([]);
   expect(r.port.kinds).toContain('lighthouse');
-  // Ruins: laid out as a town, most of what stands roofless, the fields left to meadow.
+  // Ruins: laid out as a town, some buildings gone (their foundations kept), most of the rest
+  // roofless, the town wall broken into stretches (Caleb), the fields left to meadow.
   expect(r.ruins.kinds).toEqual(['monument', 'temple']);
+  expect(r.ruins.gone).toBeGreaterThan(0.2);
+  expect(r.ruins.gone).toBeLessThan(0.4);
   expect(r.ruins.roofless).toBeGreaterThan(0.6);
   expect(r.ruins.roofless).toBeLessThan(0.98);
+  expect(r.ruins.walls).toBeGreaterThan(5);
+  expect(r.ruins.open).toBe(true);
   expect(r.ruins.furrows).toBe(0);
   expect(r.town.roofless).toBe(0);
+  expect(r.town.gone).toBe(0);
+  expect(r.town.walls).toBe(0);
   expect(r.town.furrows).toBeGreaterThan(0);
 });
 
