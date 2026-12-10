@@ -127,9 +127,16 @@ test('houses on a city map are dropped, drawn, moved, turned and erased by hand,
   await page.keyboard.press('Control+y');
   expect((await cityNow(page)).buildings).toHaveLength(n0 + 1);
 
-  // A drag draws one of any size.
+  // A drag draws one of any size, lined up with the nearest street: dragged along the street's
+  // own directions, so its sides are never too short whichever way the street runs.
   const spot2 = await emptySpot(page, 8, [spot]);
-  await drag(page, [spot2[0] - 9, spot2[1] - 7], [spot2[0] + 9, spot2[1] + 7]);
+  const [ux, uy] = await page.evaluate(async (at) => {
+    const E = await import('/src/lib/city/edit.ts');
+    const o = (window as unknown as { __wb: { getState: () => { open: { world?: { cityMaps: CityMap[] } } } } }).__wb.getState().open;
+    return E.streetWay(o.world!.cityMaps[0].streets, at[0], at[1]);
+  }, spot2);
+  const corner = (s: number): Pt => [spot2[0] + s * (9 * ux - 7 * uy), spot2[1] + s * (9 * uy + 7 * ux)];
+  await drag(page, corner(-1), corner(1));
   c = await cityNow(page);
   expect(c.buildings).toHaveLength(n0 + 2);
   const drawn = c.buildings[n0 + 1].points as Pt[];
@@ -272,9 +279,20 @@ test('streets and walls are drawn and reshaped by hand: houses in their way make
   await expect(aside).toContainText('8 m wide');
   c = await cityNow(page);
   expect(c.streets.find((s) => s.id === lane.id)).toMatchObject({ kind: 'road', width: 8 });
-  await drag(page, lane.points[1] as Pt, [lane.points[1][0], lane.points[1][1] + 12]);
+  // A point dragged 12 m. Let go near another street or wall, it would snap onto it to join them,
+  // so the way taken is the one that ends farthest from the other lines.
+  const lines = [...c.streets.filter((s) => s.id !== lane.id), ...c.walls].map((l) => l.points as Pt[]);
+  const fromLines = ([x, y]: Pt) => Math.min(Infinity, ...lines.flatMap((pts) => pts.slice(1).map((q, i) => segDist(x, y, pts[i], q))));
+  const bend = lane.points[1] as Pt;
+  const to = ([[0, 12], [0, -12], [12, 0], [-12, 0]] as Pt[])
+    .map(([dx, dy]): Pt => [bend[0] + dx, bend[1] + dy])
+    .sort((p, q) => fromLines(q) - fromLines(p))[0];
+  expect(fromLines(to) * view.scale).toBeGreaterThan(9);
+  await drag(page, bend, to);
   c = await cityNow(page);
-  expect(c.streets.find((s) => s.id === lane.id)!.points[1][1]).toBeCloseTo(lane.points[1][1] + 12, 0);
+  const moved = c.streets.find((s) => s.id === lane.id)!.points[1];
+  expect(moved[0]).toBeCloseTo(to[0], 0);
+  expect(moved[1]).toBeCloseTo(to[1], 0);
   // Every house left is clear of the road.
   const road = c.streets.find((s) => s.id === lane.id)!;
   const near = (x: number, y: number) => Math.min(...road.points.slice(1).map((q, i) => segDist(x, y, road.points[i], q)));
