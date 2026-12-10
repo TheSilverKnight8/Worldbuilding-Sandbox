@@ -898,6 +898,16 @@ Caleb's feedback: "zooming in the screen blips then loads everything, and zoomin
 
 Four tests (`tests/zoom.spec.ts`): the frame after each drawing while zooming shows the canvas as drawn, on the map and in the diplomacy web (each fails on the code before), and zooming out shows the picture of the whole map while the wheel turns and not once it is drawn again, on the map (in the look shown) and in the web.
 
+## Reading back more than 20,000 icons on a map (found in the regional maps' size testing)
+
+Found while measuring regional maps on a dense world: a world was read back (opened, or imported) with at most 20,000 icons placed by hand on a map, a limit set in Stage 4 against damaged files; the rest were dropped, and the next save made that for good. Nothing stopped placing more: every map has 16,000 polygons, and the plant brush puts 3 plants on a polygon by default (up to 8), so planting most of the land passed it. Caleb gave the go-ahead to raise it.
+
+| Item | Choice |
+| --- | --- |
+| The limit | 200,000 icons placed by hand on a map (`MAX_PLACED_ICONS` in `src/lib/world/format.ts`): above what the tools can make, 16,000 polygons with up to 8 plants from the brush and up to 4 of a biome's plants taken over by hand on each (192,000), and the same as the limit on plants taken over (`hiddenAuto`). Nothing else is limited by it, and nothing saved changes, so the format stays as it is. |
+| Worlds already cut | Storage kept them all until the world was saved after being read back (any change saves it): a world reopened but not changed since has them all again. One saved since lost the rest. An export file made with the old limit was cut the same way (exporting reads the world as opening does). |
+| Test | A generated map with 30,000 plants added by hand opens again with all of them (`tests/icons.spec.ts`); with the old limit it read back 20,000. |
+
 ## Land at the map's edges, and renaming worlds (after the map editing feedback)
 
 Caleb asked for map generation to be able to let land reach the edges, like Nortantis, and for worlds to be renamed if they could not be (they could not). His answers:

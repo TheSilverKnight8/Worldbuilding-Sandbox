@@ -107,11 +107,19 @@ function upgrade(raw: Record<string, unknown>, from: number): Record<string, unk
 
 const ICON_SET = new Set<string>(ICON_KINDS);
 
+/**
+ * The most icons placed by hand a map is read back with: above what the tools can make (16,000
+ * polygons, each with up to 8 plants from the brush and up to 4 of a biome's plants taken over),
+ * so a world is never read back with fewer than it was saved with. It was 20,000 until Caleb's
+ * go-ahead, which a map planted with the brush could pass.
+ */
+export const MAX_PLACED_ICONS = 200_000;
+
 function readIcons(v: unknown): PlacedIcon[] {
   if (!Array.isArray(v)) return [];
   const out: PlacedIcon[] = [];
   const ids = new Set<string>();
-  for (const item of v.slice(0, 20000)) {
+  for (const item of v.slice(0, MAX_PLACED_ICONS)) {
     const r = rec(item);
     if (!isStr(r.id) || ids.has(r.id) || !isStr(r.kind) || !ICON_SET.has(r.kind) || !isNum(r.x) || !isNum(r.y) || !isPos(r.size)) continue;
     ids.add(r.id);
