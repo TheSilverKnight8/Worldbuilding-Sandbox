@@ -94,9 +94,9 @@ test('a settlement’s city map is made from its page, kept, listed and shown in
   await expect(coast).toBeChecked();
   const first = await page.evaluate(() => ((window as unknown as Record<string, () => { scale: number }>).__wbCityView?.() ? 1 : 0));
   expect(first).toBe(1);
-  // Laid out again, and with the water left out.
+  // Laid out again, and with the water left out (all of it: a river may touch the polygon as well as the coast).
   await maker.getByRole('button', { name: 'Lay out again' }).click();
-  await coast.uncheck();
+  for (const water of await maker.getByRole('checkbox').all()) await water.uncheck();
   await maker.getByRole('button', { name: 'Keep this map' }).click();
   await expect(page.getByTestId('city-note')).toContainText('The city map of Harrowgate');
 

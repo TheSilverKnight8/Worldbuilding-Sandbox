@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { flushSync } from 'react-dom';
 import { drawCity, type CityDrawOptions, type CityView } from '../lib/city/render';
 import { loadMapFonts } from '../lib/map/text';
 import type { CityMap } from '../lib/world/types';
@@ -31,6 +32,12 @@ const MAX_SCALE = 12;
  * pixels wide). Fit shows the whole map.
  */
 export const OPEN_SCALE = 5;
+/** After panning stops for this long, the map is drawn again; after zooming, a little longer (as on the world map). */
+const SETTLE_MS = 110;
+const ZOOM_SETTLE_MS = 260;
+/** How long drawing must have paused before the picture of the whole map is drawn again: after a change to all of it, and after edits only. */
+const WHOLE_AFTER_MS = 400;
+const WHOLE_AFTER_EDITS_MS = 2000;
 
 export function CityCanvas({
   city,
@@ -187,27 +194,168 @@ export function CityCanvas({
     return () => void delete w.__wbCityView;
   }, []);
 
-  // Drawn once a frame at most.
+  // While the view moves, the last drawing is moved and scaled to match it, with a picture of the
+  // whole map behind it, and the map is drawn again once the view stops (Caleb, after size testing:
+  // "as the world map").
+  /** The view the canvas was last drawn at; until the next drawing, the canvas is moved and scaled to the view. */
+  const [drawn, setDrawn] = useState<CityView | null>(null);
+  const drawnRef = useRef<CityView | null>(null);
+  /** A picture of the whole map, kept behind the canvas and shown while it is moved and scaled. */
+  const backdrop = useRef<HTMLCanvasElement>(null);
+  /** The picture's scale (screen pixels to a meter) and look. */
+  const [whole, setWhole] = useState<{ scale: number; look: string } | null>(null);
+  /** What the picture was drawn from: what changes all of it, and the map's own changes (see `keepWhole`). */
+  const wholeFrom = useRef<{ all: unknown[]; edits: unknown[] } | null>(null);
+  const wholeWait = useRef({ timer: 0, idle: 0 });
   const frame = useRef(0);
-  const draw = useCallback(() => {
-    cancelAnimationFrame(frame.current);
-    frame.current = requestAnimationFrame(() => {
-      const el = box.current;
-      const c = canvas.current;
-      if (!el || !c) return;
+  const settle = useRef(0);
+
+  /** The picture's scale for this window: the whole map fitted, at no more than 4,096 pixels a side. */
+  const wholeScale = useCallback(
+    (el: HTMLElement) => {
       const dpr = window.devicePixelRatio || 1;
-      const W = Math.max(1, Math.round(el.clientWidth * dpr));
-      const H = Math.max(1, Math.round(el.clientHeight * dpr));
-      if (c.width !== W || c.height !== H) {
-        c.width = W;
-        c.height = H;
+      return Math.min(fitScale(el.clientWidth, el.clientHeight), 4096 / dpr / city.width, 4096 / dpr / city.height);
+    },
+    [city, fitScale],
+  );
+  const wholeKeys = useCallback(
+    (el: HTMLElement) => ({
+      all: [options.look, options.districts, options.elevation, options.pictureOf, city.id, city.width, city.height, el.clientWidth, el.clientHeight, window.devicePixelRatio],
+      edits: [city, options.selected],
+    }),
+    [city, options],
+  );
+  const stopWhole = useCallback(() => {
+    window.clearTimeout(wholeWait.current.timer);
+    if (wholeWait.current.idle) cancelIdleCallback(wholeWait.current.idle);
+    wholeWait.current = { timer: 0, idle: 0 };
+  }, []);
+  /** Draws the picture of the whole map; or copies it from the canvas, when that has just drawn the whole map at its scale. */
+  const drawWhole = useCallback(
+    (from?: { canvas: HTMLCanvasElement; view: CityView }) => {
+      const el = box.current;
+      const c = backdrop.current;
+      if (!el || !c || !el.clientWidth || !el.clientHeight) return;
+      const dpr = window.devicePixelRatio || 1;
+      const scale = wholeScale(el);
+      const w = Math.max(1, Math.round(city.width * scale * dpr));
+      const h = Math.max(1, Math.round(city.height * scale * dpr));
+      if (c.width !== w || c.height !== h) {
+        c.width = w;
+        c.height = h;
       }
       const ctx = c.getContext('2d');
-      if (ctx) drawCity(ctx, city, viewRef.current, dpr, options);
+      if (!ctx) return;
+      if (from) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(from.canvas, from.view.x * dpr, from.view.y * dpr, w, h, 0, 0, w, h);
+      } else drawCity(ctx, city, { x: 0, y: 0, scale }, dpr, options);
+      wholeFrom.current = wholeKeys(el);
+      setWhole({ scale, look: options.look });
+    },
+    [city, options, wholeScale, wholeKeys],
+  );
+  /**
+   * After a drawing: when the map may now differ from the picture of the whole map, the picture is
+   * drawn again in idle time once drawing has paused: soon when all of it changed (the look, say),
+   * after a longer pause when the map was edited, so it is not drawn again between edits.
+   */
+  const keepWhole = useCallback(() => {
+    stopWhole();
+    const el = box.current;
+    if (!el) return;
+    const keys = wholeKeys(el);
+    const w = wholeFrom.current;
+    const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+    const allSame = !!w && same(w.all, keys.all);
+    if (allSame && same(w.edits, keys.edits)) return;
+    wholeWait.current.timer = window.setTimeout(
+      () => {
+        wholeWait.current.timer = 0;
+        // In idle time, or after another second at most.
+        wholeWait.current.idle = requestIdleCallback(
+          () => {
+            wholeWait.current.idle = 0;
+            drawWhole();
+          },
+          { timeout: 1000 },
+        );
+      },
+      allSame ? WHOLE_AFTER_EDITS_MS : WHOLE_AFTER_MS,
+    );
+  }, [wholeKeys, drawWhole, stopWhole]);
+
+  const draw = useCallback(() => {
+    const el = box.current;
+    const c = canvas.current;
+    if (!el || !c) return;
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.max(1, Math.round(el.clientWidth * dpr));
+    const H = Math.max(1, Math.round(el.clientHeight * dpr));
+    if (c.width !== W || c.height !== H) {
+      c.width = W;
+      c.height = H;
+    }
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    const v = viewRef.current;
+    drawCity(ctx, city, v, dpr, options);
+    drawnRef.current = v;
+    // The whole map drawn at the picture's scale: the picture is copied from it.
+    if (Math.abs(v.scale - wholeScale(el)) < 1e-9 && v.x >= 0 && v.y >= 0) {
+      stopWhole();
+      drawWhole({ canvas: c, view: v });
+    } else keepWhole();
+    // The canvas stops being moved and scaled in the same moment as it is drawn again, so the new
+    // drawing is never shown for a frame moved and scaled a second time.
+    flushSync(() => setDrawn(v));
+  }, [city, options, wholeScale, drawWhole, keepWhole, stopWhole]);
+
+  /** Draws on the next frame (the map or how it is drawn changed). */
+  const drawSoon = useCallback(() => {
+    window.clearTimeout(settle.current);
+    settle.current = 0;
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      draw();
     });
-  }, [city, options]);
-  useEffect(draw, [draw, view, fonts]);
-  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  }, [draw]);
+  /** Draws once the view has stopped moving, unless it was drawn at this view meanwhile. */
+  const drawSettled = useCallback(
+    (ms: number) => {
+      window.clearTimeout(settle.current);
+      settle.current = window.setTimeout(() => {
+        settle.current = 0;
+        const d = drawnRef.current;
+        const v = viewRef.current;
+        if (d && d.x === v.x && d.y === v.y && d.scale === v.scale) return;
+        draw();
+      }, ms);
+    },
+    [draw],
+  );
+  useEffect(() => drawSoon(), [drawSoon, fonts]);
+  const lastScale = useRef<number | null>(null);
+  useEffect(() => {
+    const zoomed = lastScale.current !== null && view.scale !== lastScale.current;
+    lastScale.current = view.scale;
+    drawSettled(zoomed ? ZOOM_SETTLE_MS : SETTLE_MS);
+  }, [view, drawSettled]);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(frame.current);
+      window.clearTimeout(settle.current);
+      stopWhole();
+    },
+    [stopWhole],
+  );
+  // Another map: the picture is of the old one, so it is not shown until drawn again.
+  useEffect(() => {
+    wholeFrom.current = null;
+    setWhole(null);
+  }, [city.id]);
 
   // The overlay: what the tool will do, and what is selected; drawn on its own canvas, so the map is not drawn again for it.
   const topFrame = useRef(0);
@@ -242,12 +390,12 @@ export function CityCanvas({
   useEffect(() => {
     const ro = new ResizeObserver(() => {
       setView((v) => clampView(v));
-      draw();
+      drawSoon();
       drawTop();
     });
     ro.observe(box.current!);
     return () => ro.disconnect();
-  }, [clampView, draw, drawTop]);
+  }, [clampView, drawSoon, drawTop]);
 
   // The wheel zooms round the cursor (a native listener, so the page itself never zooms).
   useEffect(() => {
@@ -273,6 +421,13 @@ export function CityCanvas({
     const v = viewRef.current;
     return { x: (e.clientX - r.left - v.x) / v.scale, y: (e.clientY - r.top - v.y) / v.scale, px: 1 / v.scale, alt: e.altKey, shift: e.shiftKey };
   };
+  // Until it is drawn again, the last drawing moved and scaled to the view, and the picture of the whole map round it (in the same look).
+  let transform: string | undefined;
+  if (drawn && (drawn.x !== view.x || drawn.y !== view.y || drawn.scale !== view.scale)) {
+    const k = view.scale / drawn.scale;
+    transform = `translate(${view.x - k * drawn.x}px, ${view.y - k * drawn.y}px) scale(${k})`;
+  }
+  const showWhole = !!transform && !!whole && whole.look === options.look;
   const pans = mode === 'hand' || space;
   const shownCursor = panning ? 'grabbing' : pans ? 'grab' : mode === 'edit' ? (cursor ?? 'default') : pointer ? 'pointer' : 'grab';
 
@@ -329,7 +484,19 @@ export function CityCanvas({
       }}
       onPointerLeave={() => onHover?.(null)}
     >
-      <canvas ref={canvas} className="absolute inset-0 size-full" />
+      <canvas
+        ref={backdrop}
+        className="pointer-events-none absolute top-0 left-0 origin-top-left"
+        data-testid="city-backdrop"
+        data-look={whole?.look}
+        style={{
+          width: whole ? city.width * whole.scale : 0,
+          height: whole ? city.height * whole.scale : 0,
+          transform: whole ? `translate(${view.x}px, ${view.y}px) scale(${view.scale / whole.scale})` : undefined,
+          visibility: showWhole ? 'visible' : 'hidden',
+        }}
+      />
+      <canvas ref={canvas} className="absolute inset-0 size-full origin-top-left" style={{ transform }} />
       <canvas ref={top} className="pointer-events-none absolute inset-0 size-full" />
     </div>
   );

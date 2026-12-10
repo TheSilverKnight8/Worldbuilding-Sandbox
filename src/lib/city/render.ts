@@ -76,22 +76,97 @@ const hash = (i: number) => {
 
 // ---------------------------------------------------------------- what is drawn, worked out once
 
+/** The square tiles a city map's many small pieces are split into, by where each stands (see `Tiled`). */
+interface Grid {
+  size: number;
+  cols: number;
+  rows: number;
+}
+const gridOf = (city: CityMap): Grid => {
+  const size = Math.max(150, Math.max(city.width, city.height) / 16);
+  return { size, cols: Math.max(1, Math.ceil(city.width / size)), rows: Math.max(1, Math.ceil(city.height / size)) };
+};
+
+/**
+ * A layer of many small pieces (buildings, trees, fields) split into square tiles by where each
+ * piece stands (size testing, part 4: Chrome strokes all of a path, even what is off the screen, so
+ * a close drawing of a big city spent most of its time on what was not seen). A drawing takes only
+ * the tiles whose pieces reach the window, put together in one path, so it looks just as one path
+ * of them all would.
+ */
+class Tiled {
+  private readonly paths: (Path2D | null)[];
+  /** How far each tile's pieces reach: x0, y0, x1, y1 in meters. */
+  private readonly reach: Float64Array;
+  private all: Path2D | null = null;
+  private last: { key: string; path: Path2D } | null = null;
+  constructor(private readonly grid: Grid) {
+    this.paths = new Array<Path2D | null>(grid.cols * grid.rows).fill(null);
+    this.reach = new Float64Array(grid.cols * grid.rows * 4);
+  }
+
+  /** The path to add a piece reaching from (x0, y0) to (x1, y1) to: its tile's, which then reaches it. */
+  at(x0: number, y0: number, x1: number, y1: number): Path2D {
+    const g = this.grid;
+    const i = Math.min(g.cols - 1, Math.max(0, Math.floor((x0 + x1) / 2 / g.size)));
+    const j = Math.min(g.rows - 1, Math.max(0, Math.floor((y0 + y1) / 2 / g.size)));
+    const n = j * g.cols + i;
+    const r = this.reach;
+    let p = this.paths[n];
+    if (!p) {
+      p = this.paths[n] = new Path2D();
+      r[n * 4] = x0;
+      r[n * 4 + 1] = y0;
+      r[n * 4 + 2] = x1;
+      r[n * 4 + 3] = y1;
+    } else {
+      r[n * 4] = Math.min(r[n * 4], x0);
+      r[n * 4 + 1] = Math.min(r[n * 4 + 1], y0);
+      r[n * 4 + 2] = Math.max(r[n * 4 + 2], x1);
+      r[n * 4 + 3] = Math.max(r[n * 4 + 3], y1);
+    }
+    return p;
+  }
+
+  /** The pieces reaching the box, as one path (kept while the same tiles are asked for). */
+  within(x0: number, y0: number, x1: number, y1: number): Path2D {
+    const r = this.reach;
+    const shown: number[] = [];
+    let every = true;
+    this.paths.forEach((p, n) => {
+      if (!p) return;
+      if (r[n * 4] <= x1 && r[n * 4 + 2] >= x0 && r[n * 4 + 1] <= y1 && r[n * 4 + 3] >= y0) shown.push(n);
+      else every = false;
+    });
+    if (every) return (this.all ??= this.join(shown));
+    const key = shown.join(',');
+    if (this.last?.key !== key) this.last = { key, path: this.join(shown) };
+    return this.last.path;
+  }
+
+  private join(tiles: number[]) {
+    const out = new Path2D();
+    for (const n of tiles) out.addPath(this.paths[n]!);
+    return out;
+  }
+}
+
 interface Prepared {
   ground: { sea: Path2D; shores: P[][]; rivers: { line: P[]; width: number; banks: [P[], P[]] }[] };
-  fields: { outline: Path2D; furrows: Path2D; byCrop: Path2D[] };
-  trees: { crowns: Path2D; shadows: Path2D; lights: Path2D };
+  fields: { outline: Tiled; furrows: Tiled; byCrop: Tiled[] };
+  trees: { crowns: Tiled; shadows: Tiled; lights: Tiled };
   streets: { kind: string; width: number; path: Path2D }[];
   squares: Path2D;
   bridges: Path2D;
   bridgeEdges: Path2D;
-  buildings: { plans: Path2D; byShade: Path2D[]; shaded: Path2D; ridges: Path2D; hatch: Path2D };
+  buildings: { plans: Tiled; byShade: Tiled[]; shaded: Tiled; ridges: Tiled; hatch: Tiled };
   /** Ruins: roofless buildings' floors and broken walls (a line along the plan, inside it), gone ones' foundations, rubble by the gaps, and what grows in them. */
-  ruin: { floors: Path2D; walls: Path2D; foundations: Path2D; rubble: Path2D; growth: Path2D; tufts: Path2D } | null;
+  ruin: { floors: Tiled; walls: Tiled; foundations: Tiled; rubble: Tiled; growth: Tiled; tufts: Tiled } | null;
   walls: { line: Path2D; towers: Path2D; gates: Path2D };
   /** Ruins: stones fallen at the town wall's broken ends. */
   wallRubble: Path2D | null;
   /** Ruins: grass and bushes over the streets and squares. */
-  streetGrowth: { streets: Path2D; tufts: Path2D } | null;
+  streetGrowth: { streets: Tiled; tufts: Tiled } | null;
   districts: { color: string; path: Path2D; edge: Path2D; label: MapText | null }[];
   contours: { minor: Path2D; major: Path2D };
 }
@@ -443,8 +518,25 @@ export function districtNames(city: CityMap): (MapText | null)[] {
   return names;
 }
 
+/** How far a plan reaches: its corners' box, grown by `m` meters. */
+function boxOf(pts: readonly P[], m: number): [number, number, number, number] {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < x0) x0 = x;
+    if (y < y0) y0 = y;
+    if (x > x1) x1 = x;
+    if (y > y1) y1 = y;
+  }
+  return [x0 - m, y0 - m, x1 + m, y1 + m];
+}
+
 function prepare(city: CityMap): Prepared {
   const S = Math.max(city.width, city.height);
+  const grid = gridOf(city);
+  const tiled = () => new Tiled(grid);
   // Each part is worked out once for what it is made from, and kept while that is unchanged:
   // an edit by hand works out again only the part it changed.
   const ground = part(city.ground, 'ground', () => {
@@ -463,17 +555,19 @@ function prepare(city: CityMap): Prepared {
 
   const fieldsPart = part(city.fields, 'fieldsPart', () => {
   // ---- Fields: outlines, furrows across each one, and (painterly) colors by crop.
-  const outline = new Path2D();
-  const furrows = new Path2D();
-  const byCrop = [new Path2D(), new Path2D(), new Path2D(), new Path2D(), new Path2D()];
+  const outline = tiled();
+  const furrows = tiled();
+  const byCrop = [tiled(), tiled(), tiled(), tiled(), tiled()];
   city.fields.forEach((f, i) => {
     const pts = cw(f.points);
-    line(outline, pts, true);
+    const box = boxOf(pts, 0);
+    line(outline.at(...box), pts, true);
     if (f.furrows === undefined) {
-      line(byCrop[4], pts, true);
+      line(byCrop[4].at(...box), pts, true);
       return;
     }
-    line(byCrop[Math.floor(hash(i) * 4)], pts, true);
+    line(byCrop[Math.floor(hash(i) * 4)].at(...box), pts, true);
+    const rows = furrows.at(...box);
     const r = (f.furrows * Math.PI) / 180;
     const ux = Math.sin(r);
     const uy = -Math.cos(r);
@@ -490,8 +584,8 @@ function prepare(city: CityMap): Prepared {
     for (let t = lo + gap / 2; t < hi; t += gap) {
       const c = chordOf(pts, nx * t, ny * t, ux, uy);
       if (!c) continue;
-      furrows.moveTo(c[0][0], c[0][1]);
-      furrows.lineTo(c[1][0], c[1][1]);
+      rows.moveTo(c[0][0], c[0][1]);
+      rows.lineTo(c[1][0], c[1][1]);
     }
   });
     return { outline, furrows, byCrop };
@@ -499,10 +593,12 @@ function prepare(city: CityMap): Prepared {
 
   const treesPart = part(city.trees, 'treesPart', () => {
   // ---- Trees.
-  const crowns = new Path2D();
-  const shadows = new Path2D();
-  const lights = new Path2D();
+  const crowns = tiled();
+  const shadows = tiled();
+  const lights = tiled();
   city.trees.forEach((t, i) => {
+    // Its crown reaches 1.2 r out, its shadow 1.35 r toward the south-east.
+    const box: [number, number, number, number] = [t.x - t.r * 1.2, t.y - t.r * 1.2, t.x + t.r * 1.35, t.y + t.r * 1.35];
     // A crown with a scalloped edge, turned its own way.
     const bumps = 6 + Math.floor(hash(i * 3 + 1) * 3);
     const turn = hash(i * 3 + 2) * Math.PI * 2;
@@ -511,7 +607,7 @@ function prepare(city: CityMap): Prepared {
       return [t.x + Math.cos(a) * t.r * 0.84, t.y + Math.sin(a) * t.r * 0.84];
     };
     const v0 = valley(0);
-    closed(crowns, (p) => {
+    closed(crowns.at(...box), (p) => {
       p.moveTo(v0[0], v0[1]);
       for (let k = 0; k < bumps; k++) {
         const a = turn + ((k + 0.5) / bumps) * Math.PI * 2;
@@ -520,11 +616,13 @@ function prepare(city: CityMap): Prepared {
       }
     });
     const o = t.r * 0.35;
-    shadows.moveTo(t.x + o + t.r, t.y + o);
-    shadows.arc(t.x + o, t.y + o, t.r, 0, Math.PI * 2);
+    const shadow = shadows.at(...box);
+    shadow.moveTo(t.x + o + t.r, t.y + o);
+    shadow.arc(t.x + o, t.y + o, t.r, 0, Math.PI * 2);
     const lr = t.r * 0.45;
-    lights.moveTo(t.x - t.r * 0.3 + lr, t.y - t.r * 0.3);
-    lights.arc(t.x - t.r * 0.3, t.y - t.r * 0.3, lr, 0, Math.PI * 2);
+    const light = lights.at(...box);
+    light.moveTo(t.x - t.r * 0.3 + lr, t.y - t.r * 0.3);
+    light.arc(t.x - t.r * 0.3, t.y - t.r * 0.3, lr, 0, Math.PI * 2);
   });
     return { crowns, shadows, lights };
   });
@@ -577,9 +675,12 @@ function prepare(city: CityMap): Prepared {
   const squaresPart = part(city.streets, 'squaresPart', () => {
   const squares = new Path2D();
   for (const q of city.squares) line(squares, q, true);
-  const streetGrowth = new Path2D();
-  const tufts = new Path2D();
+  const streetGrowth = tiled();
+  const tufts = tiled();
   // (its own grass tufts; the buildings have theirs)
+  /** A clump of radius r at (x, y), in its tile (it reaches 1.4 r out); a tuft of height h. */
+  const clumpAt = (x: number, y: number, r: number, k: number) => clump(streetGrowth.at(x - r * 1.4, y - r * 1.4, x + r * 1.4, y + r * 1.4), x, y, r, k);
+  const tuftAt = (x: number, y: number, h: number, k: number) => tuft(tufts.at(x - h * 1.5, y - h * 1.5, x + h * 1.5, y + h * 0.5), x, y, h, k);
   // Ruins: grass and bushes over the streets and squares.
   if (city.kind === 'ruins') {
     let k = 7;
@@ -594,8 +695,8 @@ function prepare(city: CityMap): Prepared {
           const side = (hash(k++) - 0.5) * st.width * 0.7;
           const x = ax + ((bx - ax) * t) / l - ((by - ay) / l) * side;
           const y = ay + ((by - ay) * t) / l + ((bx - ax) / l) * side;
-          clump(streetGrowth, x, y, st.width * (0.18 + hash(k++) * 0.28), k++);
-          if (hash(k++) < 0.6) tuft(tufts, x + (hash(k++) - 0.5) * 2, y + (hash(k++) - 0.5) * 2, 0.6 + hash(k++) * 0.4, k++);
+          clumpAt(x, y, st.width * (0.18 + hash(k++) * 0.28), k++);
+          if (hash(k++) < 0.6) tuftAt(x + (hash(k++) - 0.5) * 2, y + (hash(k++) - 0.5) * 2, 0.6 + hash(k++) * 0.4, k++);
         }
       }
     }
@@ -606,8 +707,8 @@ function prepare(city: CityMap): Prepared {
         const x = x0 + hash(k++) * (x1 - x0);
         const y = y0 + hash(k++) * (y1 - y0);
         if (!inside(q, x, y)) continue;
-        clump(streetGrowth, x, y, 0.9 + hash(k++) * 1.8, k++);
-        tuft(tufts, x + 1.5, y + 1, 0.7, k++);
+        clumpAt(x, y, 0.9 + hash(k++) * 1.8, k++);
+        tuftAt(x + 1.5, y + 1, 0.7, k++);
       }
     }
   }
@@ -618,23 +719,25 @@ function prepare(city: CityMap): Prepared {
   // ---- Buildings: plans, roofs (a ridge along each one's length, hips to its corners), the shaded
   // side; in ruins, floors, broken walls and foundations. Each building's drawing is kept (by the
   // building), so a change by hand works out only what it changed, and these are put together.
-  const plans = new Path2D();
-  const byShade = [new Path2D(), new Path2D(), new Path2D(), new Path2D(), new Path2D()];
-  const shaded = new Path2D();
-  const ridges = new Path2D();
-  const hatch = new Path2D();
+  const plans = tiled();
+  const byShade = [tiled(), tiled(), tiled(), tiled(), tiled()];
+  const shaded = tiled();
+  const ridges = tiled();
+  const hatch = tiled();
   const ruinedOn = city.buildings.some((b) => b.roofless || b.gone) || city.kind === 'ruins';
-  const tufts = new Path2D();
-  const foundations = new Path2D();
-  const floors = new Path2D();
-  const ruinWalls = new Path2D();
-  const rubble = new Path2D();
-  const growth = new Path2D();
-  const add = (to: Path2D, p: Path2D | undefined) => p && to.addPath(p);
+  const tufts = tiled();
+  const foundations = tiled();
+  const floors = tiled();
+  const ruinWalls = tiled();
+  const rubble = tiled();
+  const growth = tiled();
   for (const b of city.buildings) {
     const d = buildingDrawing(b);
+    // How far its drawing reaches: its plan, and in ruins what grows and has fallen round it.
+    const box = boxOf(b.points, 4.5);
+    const add = (to: Tiled, p: Path2D | undefined) => p && to.at(...box).addPath(p);
     add(plans, d.plan);
-    if (d.plan && d.shade !== undefined) byShade[d.shade].addPath(d.plan);
+    if (d.plan && d.shade !== undefined) add(byShade[d.shade], d.plan);
     add(shaded, d.shaded);
     add(ridges, d.ridges);
     add(hatch, d.hatch);
@@ -860,6 +963,12 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
   ctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
   /** A line width in meters, at least `px` device pixels. */
   const lw = (m: number, px: number) => Math.max(m, px / s);
+  // What is in the window, in meters, with room for the widest lines and the shadows: of the
+  // layers split into tiles, only the tiles reaching it are drawn.
+  const room = 2 + 4 / s;
+  const wx0 = -view.x / view.scale - room;
+  const wy0 = -view.y / view.scale - room;
+  const near = (t: Tiled) => t.within(wx0, wy0, wx0 + W / s + room * 2, wy0 + H / s + room * 2);
   const S = Math.max(city.width, city.height);
   const tile = Math.max(120, S / 2.5);
   const atlas = opts.look === 'atlas';
@@ -892,23 +1001,23 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
     ctx.strokeStyle = ATLAS.ink;
     ctx.globalAlpha = 0.22;
     ctx.lineWidth = lw(0.25, 0.5);
-    if (s > 0.25) ctx.stroke(pr.fields.furrows);
+    if (s > 0.25) ctx.stroke(near(pr.fields.furrows));
     ctx.globalAlpha = 0.5;
     ctx.lineWidth = lw(0.45, 0.7);
-    ctx.stroke(pr.fields.outline);
+    ctx.stroke(near(pr.fields.outline));
     ctx.globalAlpha = 1;
   } else {
     const crops = [mix(groundColor, '#d9c27a', 0.55), mix(groundColor, '#9fb35e', 0.45), mix(groundColor, '#b8996a', 0.5), mix(groundColor, '#c7b36a', 0.35), shade(groundColor, 0.12)];
     pr.fields.byCrop.forEach((p, i) => {
       ctx.fillStyle = crops[i];
-      ctx.fill(p);
+      ctx.fill(near(p));
     });
     ctx.strokeStyle = 'rgba(70, 58, 30, 0.22)';
     ctx.lineWidth = lw(0.35, 0.5);
-    if (s > 0.25) ctx.stroke(pr.fields.furrows);
+    if (s > 0.25) ctx.stroke(near(pr.fields.furrows));
     ctx.strokeStyle = 'rgba(60, 74, 40, 0.45)';
     ctx.lineWidth = lw(0.8, 0.8);
-    ctx.stroke(pr.fields.outline);
+    ctx.stroke(near(pr.fields.outline));
   }
 
   // Districts' washes.
@@ -1026,7 +1135,7 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
   if (pr.streetGrowth) {
     ctx.fillStyle = grass;
     ctx.globalAlpha = atlas ? 1 : 0.8;
-    ctx.fill(pr.streetGrowth.streets);
+    ctx.fill(near(pr.streetGrowth.streets));
     ctx.globalAlpha = 1;
   }
 
@@ -1035,44 +1144,44 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
   ctx.save();
   ctx.translate(sh, sh);
   ctx.fillStyle = atlas ? 'rgba(59, 47, 34, 0.18)' : 'rgba(20, 30, 10, 0.22)';
-  ctx.fill(pr.buildings.plans);
+  ctx.fill(near(pr.buildings.plans));
   if (ru) {
     ctx.strokeStyle = ctx.fillStyle;
     ctx.lineWidth = RUIN_WALL;
     ctx.lineCap = 'butt';
     ctx.translate(-sh * 0.5, -sh * 0.5);
-    ctx.stroke(ru.walls);
+    ctx.stroke(near(ru.walls));
     ctx.lineCap = 'round';
   }
   ctx.restore();
   ctx.fillStyle = atlas ? 'rgba(59, 47, 34, 0.16)' : 'rgba(20, 40, 10, 0.25)';
-  ctx.fill(pr.trees.shadows);
+  ctx.fill(near(pr.trees.shadows));
 
   // Trees: their crowns as one mass (only its outer edge inked), with a lighter top.
   ctx.strokeStyle = atlas ? ATLAS.ink : '#24361c';
   ctx.lineWidth = 2 * lw(0.3, 0.7);
-  ctx.stroke(pr.trees.crowns);
+  ctx.stroke(near(pr.trees.crowns));
   const leaf = atlas ? CITY_ATLAS.crown : mix(shade(groundColor, -0.35), '#3f6b33', 0.5);
   ctx.fillStyle = leaf;
-  ctx.fill(pr.trees.crowns);
+  ctx.fill(near(pr.trees.crowns));
   if (!atlas) {
     ctx.fillStyle = shade(leaf, 0.18);
-    ctx.fill(pr.trees.lights);
+    ctx.fill(near(pr.trees.lights));
   }
 
   // Buildings: roofs, their shaded side, ridges and hips, outlines.
   if (atlas) {
     ctx.fillStyle = CITY_ATLAS.roof;
-    ctx.fill(pr.buildings.plans);
+    ctx.fill(near(pr.buildings.plans));
     if (s > 3) {
       ctx.strokeStyle = ATLAS.ink;
       ctx.globalAlpha = 0.45;
       ctx.lineWidth = lw(0.12, 0.45);
-      ctx.stroke(pr.buildings.hatch);
+      ctx.stroke(near(pr.buildings.hatch));
       ctx.globalAlpha = 1;
     } else {
       ctx.fillStyle = 'rgba(59, 47, 34, 0.2)';
-      ctx.fill(pr.buildings.shaded);
+      ctx.fill(near(pr.buildings.shaded));
     }
   } else {
     // In ruins the roofs still standing are weathered, greyer.
@@ -1080,22 +1189,22 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
     const roofs = [-0.16, -0.08, 0, 0.07, 0.14].map((t) => shade(roof, t));
     pr.buildings.byShade.forEach((p, i) => {
       ctx.fillStyle = roofs[i];
-      ctx.fill(p);
+      ctx.fill(near(p));
     });
     ctx.fillStyle = 'rgba(30, 15, 5, 0.22)';
-    ctx.fill(pr.buildings.shaded);
+    ctx.fill(near(pr.buildings.shaded));
   }
   if (s > 0.9) {
     ctx.strokeStyle = atlas ? ATLAS.ink : CITY_PAINTERLY.ink;
     ctx.globalAlpha = atlas ? 0.7 : 0.45;
     ctx.lineWidth = lw(0.15, 0.5);
-    ctx.stroke(pr.buildings.ridges);
+    ctx.stroke(near(pr.buildings.ridges));
     ctx.globalAlpha = 1;
   }
   ctx.strokeStyle = atlas ? ATLAS.ink : CITY_PAINTERLY.ink;
   ctx.globalAlpha = atlas ? 1 : 0.75;
   ctx.lineWidth = lw(0.3, 0.6);
-  ctx.stroke(pr.buildings.plans);
+  ctx.stroke(near(pr.buildings.plans));
   ctx.globalAlpha = 1;
 
   // Roofless buildings: the floor, what grows there, rubble, the broken walls.
@@ -1103,17 +1212,17 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
     const ink = atlas ? ATLAS.ink : CITY_PAINTERLY.wallInk;
     const stone = atlas ? '#efe5cc' : '#cfc4ab';
     ctx.fillStyle = atlas ? 'rgba(59, 47, 34, 0.07)' : mix(groundColor, '#a59a80', 0.45);
-    ctx.fill(ru.floors);
+    ctx.fill(near(ru.floors));
     ctx.fillStyle = grass;
     ctx.globalAlpha = atlas ? 1 : 0.85;
-    ctx.fill(ru.growth);
+    ctx.fill(near(ru.growth));
     ctx.globalAlpha = 1;
     if (s > 1.2) {
       ctx.strokeStyle = atlas ? ATLAS.ink : '#3d5226';
       ctx.globalAlpha = atlas ? 0.4 : 0.55;
       ctx.lineWidth = lw(0.08, 0.45);
-      ctx.stroke(ru.tufts);
-      if (pr.streetGrowth) ctx.stroke(pr.streetGrowth.tufts);
+      ctx.stroke(near(ru.tufts));
+      if (pr.streetGrowth) ctx.stroke(near(pr.streetGrowth.tufts));
       ctx.globalAlpha = 1;
     }
     // Gone buildings' foundations, low in the grass.
@@ -1121,31 +1230,31 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
     ctx.globalAlpha = atlas ? 0.55 : 0.45;
     ctx.strokeStyle = ink;
     ctx.lineWidth = FOUNDATION + lw(0.2, 0.6);
-    ctx.stroke(ru.foundations);
+    ctx.stroke(near(ru.foundations));
     ctx.globalAlpha = atlas ? 0.9 : 0.8;
     ctx.strokeStyle = stone;
     ctx.lineWidth = Math.max(FOUNDATION * 0.3, FOUNDATION - lw(0.2, 0.6));
-    ctx.stroke(ru.foundations);
+    ctx.stroke(near(ru.foundations));
     ctx.globalAlpha = 1;
     ctx.lineCap = 'round';
     ctx.fillStyle = stone;
-    ctx.fill(ru.rubble);
+    ctx.fill(near(ru.rubble));
     if (pr.wallRubble) ctx.fill(pr.wallRubble);
     ctx.strokeStyle = ink;
     ctx.globalAlpha = atlas ? 0.8 : 0.6;
     ctx.lineWidth = lw(0.08, 0.4);
     if (s > 1.2) {
-      ctx.stroke(ru.rubble);
+      ctx.stroke(near(ru.rubble));
       if (pr.wallRubble) ctx.stroke(pr.wallRubble);
     }
     ctx.globalAlpha = 1;
     ctx.lineCap = 'butt';
     ctx.strokeStyle = ink;
     ctx.lineWidth = RUIN_WALL + lw(0.25, 0.8);
-    ctx.stroke(ru.walls);
+    ctx.stroke(near(ru.walls));
     ctx.strokeStyle = stone;
     ctx.lineWidth = Math.max(RUIN_WALL * 0.3, RUIN_WALL - lw(0.25, 0.8));
-    ctx.stroke(ru.walls);
+    ctx.stroke(near(ru.walls));
     ctx.lineCap = 'round';
   }
 

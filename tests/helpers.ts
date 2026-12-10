@@ -158,3 +158,16 @@ export async function placeSettlement(page: Page, name: string, kind = 'town') {
     { name, kind },
   );
 }
+
+/** A new world with a town of 2,500 people on its world map, and its city map made and shown. */
+export async function cityShown(page: Page) {
+  const id = await newWorld(page);
+  await generateMap(page);
+  const settlement = await placeSettlement(page, 'Harrowgate');
+  await saved(page);
+  await page.goto(`/world/${id}/entries/${settlement}`);
+  await page.getByRole('button', { name: 'Make a city map' }).click();
+  await page.getByRole('button', { name: 'Keep this map' }).click();
+  await expect(page.getByTestId('city-note')).toBeVisible();
+  return id;
+}

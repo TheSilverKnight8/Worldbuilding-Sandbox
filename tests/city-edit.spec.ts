@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { CityMap } from '../src/lib/world/types';
-import { collectErrors, generateMap, newWorld, openWorld, placeSettlement, saved, setMode } from './helpers';
+import { cityShown, collectErrors, openWorld, saved, setMode } from './helpers';
 
 // City maps edited by hand (part 3, Caleb): buildings and landmarks; streets, walls, gates and
 // towers; districts; text and decorations. Streets and walls drawn or reshaped over houses make
@@ -8,19 +8,6 @@ import { collectErrors, generateMap, newWorld, openWorld, placeSettlement, saved
 
 type View = { x: number; y: number; scale: number; left: number; top: number };
 type Pt = [number, number];
-
-/** A new world with a town of 2,500 people on its world map, and its city map made and shown. */
-async function cityShown(page: Page) {
-  const id = await newWorld(page);
-  await generateMap(page);
-  const settlement = await placeSettlement(page, 'Harrowgate');
-  await saved(page);
-  await page.goto(`/world/${id}/entries/${settlement}`);
-  await page.getByRole('button', { name: 'Make a city map' }).click();
-  await page.getByRole('button', { name: 'Keep this map' }).click();
-  await expect(page.getByTestId('city-note')).toBeVisible();
-  return id;
-}
 
 const cityNow = async (page: Page): Promise<CityMap> => (await openWorld(page)).cityMaps[0];
 
@@ -127,21 +114,25 @@ test('houses on a city map are dropped, drawn, moved, turned and erased by hand,
   await page.keyboard.press('Control+y');
   expect((await cityNow(page)).buildings).toHaveLength(n0 + 1);
 
-  // A drag draws one of any size, lined up with the nearest street: dragged along the street's
-  // own directions, so its sides are never too short whichever way the street runs.
+  // A drag draws one of any size, lined up with the nearest street where the drag starts: dragged
+  // along that street's own directions from there, so its sides are never too short whichever way
+  // the street runs.
   const spot2 = await emptySpot(page, 8, [spot]);
   const [ux, uy] = await page.evaluate(async (at) => {
     const E = await import('/src/lib/city/edit.ts');
     const o = (window as unknown as { __wb: { getState: () => { open: { world?: { cityMaps: CityMap[] } } } } }).__wb.getState().open;
     return E.streetWay(o.world!.cityMaps[0].streets, at[0], at[1]);
   }, spot2);
-  const corner = (s: number): Pt => [spot2[0] + s * (9 * ux - 7 * uy), spot2[1] + s * (9 * uy + 7 * ux)];
-  await drag(page, corner(-1), corner(1));
+  // Of the four ways along and across it, the one ending farthest from the first house.
+  const end = ([[1, 1], [1, -1], [-1, 1], [-1, -1]] as Pt[])
+    .map(([a, b]): Pt => [spot2[0] + a * 18 * ux - b * 14 * uy, spot2[1] + a * 18 * uy + b * 14 * ux])
+    .sort((p, q) => Math.hypot(q[0] - spot[0], q[1] - spot[1]) - Math.hypot(p[0] - spot[0], p[1] - spot[1]))[0];
+  await drag(page, spot2, end);
   c = await cityNow(page);
   expect(c.buildings).toHaveLength(n0 + 2);
   const drawn = c.buildings[n0 + 1].points as Pt[];
   expect(area(drawn)).toBeGreaterThan(60);
-  expect(Math.hypot(centroid(drawn)[0] - spot2[0], centroid(drawn)[1] - spot2[1])).toBeLessThan(1);
+  expect(Math.hypot(centroid(drawn)[0] - (spot2[0] + end[0]) / 2, centroid(drawn)[1] - (spot2[1] + end[1]) / 2)).toBeLessThan(1);
 
   // Selected, moved by dragging, turned, deleted.
   await page.getByRole('radio', { name: 'Select', exact: true }).click();
