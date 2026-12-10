@@ -850,6 +850,26 @@ Regional maps were first made again on finer polygons, with the world's mountain
 | Only the map shown loaded (Caleb's pick) | Only the world map and the regional map shown stay loaded: showing another lets go of the one before (`openMap`), and it is read again when shown (0.07 to 0.13 s on that dense world). One not saved yet stays loaded until it is. A map's polygons and grids take about 1.8 MB in memory at 16,000 polygons. |
 | Also fixed | Icons drawn with a stand-in while their drawings were being made could stay blurry until something else drew the map again: a drawing that cancelled the one waiting for the view to settle left that wait marked as pending, and the map then ignored "drawings ready" (`drawSoon` in `src/map/MapCanvas.tsx`). Found on large mountains after switching looks; it could happen on the world map too. |
 
+## City maps (asked after the regional maps; not built yet)
+
+Caleb kept regional maps as they are, and moved on to city maps, next in the build order. His answers (they replace the earlier city map answers where they differ):
+
+| Question | Caleb |
+| --- | --- |
+| Regional maps' open choices | Kept as they are: no Export on a regional map, the 2-pixel frame, the name "regional map". |
+| How a city map is made | Generated, then edited by hand: made from its settlement's page, the app lays out its streets, walls and buildings from the settlement (its kind and population) and the ground around it, with a preview to generate again before keeping; after that it is changed by hand. Nothing changes by itself. |
+| What it shows | Streets and buildings; walls and gates; districts; the outskirts (fields, farms, the roads leading out). |
+| How buildings are drawn | From above, as a plan; the important buildings (castle, temple and the like) as pictures seen from the south. |
+| Its ground | Taken from the world map round the settlement when it is made, and kept as made: later changes to the world map do not reach it (as regional maps). This replaces "the regional map when the settlement is placed on one". |
+| Its size | Worked out from the settlement's population (from its kind, when no population is given), shown in km before it is made, and changeable there. |
+| Landmark buildings | Can be linked to landmark entries, so they show on the entry's page; the building plans (later) open from them. Unlinked ones are just buildings. |
+| Districts | Named and colored on the city map itself, not entries. |
+| Style | Watabou's Medieval Fantasy City Generator, "but a much closer perspective and in the same medieval drawn style as our maps": zoomed in closer (bigger buildings, with more detail, the town filling more of the map), still seen from above; ink on parchment in the atlas look, color in the painterly look. A style and technique reference only, as the Nortantis art packs and FEGBA: looked at on its itch.io page, never copied, traced or kept in the repository; its source code is under GPL-3.0, so none of it is used. |
+| Water | Chosen when it is made. On the default world (4,000 by 3,000 km) a polygon is about 27 km across, with the settlement in its middle and coasts and rivers along its edges, about 13 km away, while a town and its fields cover a few km: at true distances most towns would have no water. So each coast, lake or river touching the settlement's polygon is listed with a switch: brought to the town (on the side it is on, and running the way it runs) or left out. |
+| A settlement not placed on the world map | Placed first (its page says so): the ground comes from its place. |
+| Deleting a settlement with a city map | The city map is deleted with it, and the warning says so. Landmark entries linked on it stay; only their links to it go. |
+| Ruins | A settlement of the ruins kind is laid out like any town, then drawn ruined: broken walls, roofless or missing buildings, overgrown streets. |
+
 ## Regional maps, city maps and building plans (asked after the zooming fixes; not built yet)
 
 Caleb's next ideas: two more sizes of map besides the world map, a regional map (a zoomed-in area of the world map, in more detail) and a city map (the layout of a city), and, within that, the layout of a single building. For later; asked now so the plan can be settled first. A world holds one map today (`map` in `src/lib/world/types.ts`), so these need a change to the agreed data shape and the save format, asked before it is made.
