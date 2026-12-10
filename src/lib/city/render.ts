@@ -482,6 +482,9 @@ function pattern(ctx: CanvasRenderingContext2D, tone: string | null, tileMeters:
 // ---------------------------------------------------------------- drawing
 
 /** Draws a city map on ctx (its canvas `width` by `height` device pixels). */
+/** The most a district name's spacing comes to on screen, in pixels (its largest letters about 24 pixels tall). */
+const DISTRICT_NAME_SPACING_PX = 16;
+
 export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: CityView, dpr: number, opts: CityDrawOptions) {
   let pr = prepared.get(city);
   if (!pr) prepared.set(city, (pr = prepare(city)));
@@ -731,7 +734,10 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
   // District names, and the map's text.
   const textColors = atlas ? { ink: '#2a241c', edge: 'rgba(240, 228, 200, 0.6)' } : { ink: '#2e2618', edge: 'rgba(250, 240, 215, 0.7)' };
   const spacing = S / 70;
-  if (opts.districts && pr.districts.length) drawTexts(ctx, pr.districts.map((d) => d.label), spacing, textColors, s);
+  // District names grow with the map until they are a fair size on screen, then stay that size:
+  // a city map opens close in, where names sized to the whole map would fill the window.
+  const nameSpacing = Math.min(spacing, (DISTRICT_NAME_SPACING_PX * dpr) / s);
+  if (opts.districts && pr.districts.length) drawTexts(ctx, pr.districts.map((d) => d.label), nameSpacing, textColors, s);
   if (city.texts.length) drawTexts(ctx, city.texts, spacing, textColors, s);
   ctx.restore();
 

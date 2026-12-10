@@ -3,8 +3,9 @@ import { drawCity, type CityDrawOptions, type CityView } from '../lib/city/rende
 import { loadMapFonts } from '../lib/map/text';
 import type { CityMap } from '../lib/world/types';
 
-// A city map on screen (format 15): dragged to move it, the wheel to zoom. Its view stays within
-// the map, as a regional map's does: no further out than the whole map in the window.
+// A city map on screen (format 15): dragged to move it, the wheel to zoom. It opens close in on
+// the town's middle; its view stays within the map, as a regional map's does: no further out than
+// the whole map in the window.
 
 export interface CityCanvasHandle {
   fit(): void;
@@ -13,6 +14,12 @@ export interface CityCanvasHandle {
 /** How much of the window the map fills when fitted, and the closest zoom (screen pixels per meter). */
 const FIT = 0.94;
 const MAX_SCALE = 12;
+/**
+ * How close a city map opens, in screen pixels per meter, on the town's middle (Caleb: "like the
+ * default SimCity view but top down"; his pick from four zooms: about 330 m across a window 1,600
+ * pixels wide). Fit shows the whole map.
+ */
+export const OPEN_SCALE = 5;
 
 export function CityCanvas({
   city,
@@ -69,7 +76,24 @@ export function CityCanvas({
     setView(clampView({ scale: fitScale(el.clientWidth, el.clientHeight), x: 0, y: 0 }));
   }, [clampView, fitScale]);
   useImperativeHandle(handle, () => ({ fit }), [fit]);
-  useEffect(fit, [fit]);
+
+  // A city map opens close in on its middle (the town's). The maker's preview laid out again keeps
+  // the view; laid out at another size, it is fitted, so the new size is seen.
+  const shown = useRef<{ id: string; width: number; height: number } | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const W = el.clientWidth;
+    const H = el.clientHeight;
+    const before = shown.current;
+    shown.current = { id: city.id, width: city.width, height: city.height };
+    if (before && before.id === city.id) {
+      if (before.width !== city.width || before.height !== city.height) fit();
+      return;
+    }
+    const scale = Math.max(fitScale(W, H), Math.min(MAX_SCALE, OPEN_SCALE));
+    setView(clampView({ scale, x: W / 2 - (city.width / 2) * scale, y: H / 2 - (city.height / 2) * scale }));
+  }, [city, clampView, fit, fitScale]);
 
   // Development only: lets automated tests turn meters into points on the screen.
   useEffect(() => {

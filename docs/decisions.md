@@ -870,7 +870,7 @@ Built from Caleb's answers below ("the shape works, go ahead"). Parts still to c
 
 ## City maps, part 2: landmarks and ruins (asked after part 1; not built yet)
 
-At part 1's checkpoint Caleb liked the look ("I like how that looks for now"), but expected things "a lot bigger": "like the default SimCity view but top down". How far in a city map opens is being settled with him from screenshots at several zooms (SimCity's own default zoom could not be found in a source). His answers for part 2:
+At part 1's checkpoint Caleb liked the look ("I like how that looks for now"), but expected things "a lot bigger": "like the default SimCity view but top down". SimCity's own default zoom could not be found in a source, so the same town was shown to him at four zooms; he picked the third ("about right"): about 330 m across a window 1,600 pixels wide. So a city map, and the maker's preview, now open at 5 screen pixels to the meter (`OPEN_SCALE` in `src/city/CityCanvas.tsx`; a map too small for that opens fitted) on the map's middle, which is the town's; **Fit** shows the whole map, and the closest zoom is still 12 pixels to the meter. In the maker, laying out again keeps the view, and a new size fits the map so the change is seen. District names grow with the map until their spacing is 16 pixels on screen (the largest letters about 24 pixels tall), then stay that size: sized to the whole map, they filled the window close in. His answers for part 2:
 
 | Question | Caleb |
 | --- | --- |

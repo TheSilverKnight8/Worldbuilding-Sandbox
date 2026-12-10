@@ -142,6 +142,16 @@ test('a settlement’s city map is made from its page, kept, listed and shown in
   expect(city.streets.some((s) => s.kind === 'street')).toBe(true);
   expect(city.districts.length).toBeGreaterThan(0);
 
+  // It opens close in (Caleb: like SimCity's default view, from above), on the town's middle; Fit shows the whole map.
+  type CityViewHook = () => { x: number; y: number; scale: number };
+  const box = (await page.getByTestId('city-canvas').boundingBox())!;
+  const opened = await page.evaluate(() => (window as unknown as Record<string, CityViewHook>).__wbCityView());
+  expect(opened.scale).toBeCloseTo(5, 5);
+  expect((box.width / 2 - opened.x) / opened.scale).toBeCloseTo(city.width / 2, 0);
+  expect((box.height / 2 - opened.y) / opened.scale).toBeCloseTo(city.height / 2, 0);
+  await page.getByRole('button', { name: 'Fit the map in the window' }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as Record<string, CityViewHook>).__wbCityView().scale)).toBeLessThan(2);
+
   // Both looks, with every switch, draw without errors.
   await page.getByRole('radio', { name: 'Painterly' }).click();
   await page.getByRole('button', { name: 'Elevation' }).click();

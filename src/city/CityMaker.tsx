@@ -52,8 +52,6 @@ export function CityMaker({ world, settlement }: { world: WorldDoc; settlement: 
 
   const layout = useMemo(() => (place ? generateCity({ place, water: place.water.filter((_, i) => water[i]).map(({ label: _label, ...w }) => w), size, seed }) : null), [place, water, size, seed]);
   const preview: CityMap | null = useMemo(() => (layout ? { ...layout, id: 'preview', settlement, createdAt: new Date().toISOString() } : null), [layout, settlement]);
-  // A new size fits the new map in the window.
-  useEffect(() => canvas.current?.fit(), [size]);
 
   if (!place || !preview || !range) {
     return (
