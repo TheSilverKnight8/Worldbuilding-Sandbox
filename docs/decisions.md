@@ -912,6 +912,39 @@ Built from those answers (the builder's choices; nothing was added to the stored
 | Decorations | The world map's three, their sizes in meters: by default a compass rose 144 m across, a ship 42 m, a scale bar 22% of the map's width (as on the world map). A scale bar under a kilometer reads in meters and feet. Drawn over the buildings and landmarks, under the text. |
 | Speed | Each building's drawing is now kept by building (`buildingDrawing` in `src/lib/city/render.ts`), seeded by where it stands rather than its place in the list, so taking one house away changes no other's shading or ruin. Measured (headless Chrome, here): on a walled city of 15,000 people (4,460 buildings), adding a house shows in about 60 ms; working out all the buildings again took 223 ms before this, 14 ms after. |
 
+## City maps, part 4: size testing
+
+How large a city map, and how many of them, a world can hold (Caleb: no limit if possible, the largest workable size found by testing). Measured here in headless Chrome, which draws in software (a Chrome drawing on a graphics card is probably quicker at filling shapes, not at making them), as on a window of 1,600 by 950 pixels at 2 device pixels a pixel (a Mac's screen; part 3's "about 60 ms" for an edit was measured at 1). Towns were laid out as the maker does, from a made-up place (a river, three roads, a forest biome unless said).
+
+**One city map, by population** (the maker's first size):
+
+| People | Kind | Side | Buildings | Trees | Laid out | First drawing | Whole map drawn again | Drawn at the opening zoom | A house added, shown | Record / blob |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2,500 | town | 600 m | 712 | 237 | 36 ms | 0.16 s | 55 ms | 103 ms | 105 ms | 21 KB / 74 KB |
+| 15,000 | walled city | 1.45 km | 4,921 | 1,764 | 89 ms | 0.45 s | 0.22 s | 142 ms | 156 ms | 128 KB / 478 KB |
+| 40,000 | city | 2.4 km | 13,460 | 8,700 | 0.16 s | 2.1 s | 0.70 s | 245 ms | 279 ms | 462 KB / 1.35 MB |
+| 100,000 | city | 3.8 km | 34,190 | 15,738 | 0.34 s | 5.4 s | 1.3 s | 407 ms | 508 ms | 1.0 MB / 3.5 MB |
+| 250,000 | city | 6 km | 86,796 | 33,142 | 0.64 s | 20 s | 2.8 s | 832 ms | 1.1 s | 2.4 MB / 8.9 MB |
+| 12,000, the size slider at twice the first size | city | 2.6 km | 3,795 | 34,314 | 92 ms | 19 s | 1.4 s | 363 ms | 344 ms | 1.15 MB / 392 KB |
+| 40,000, the size slider at its largest (3 times) | city | 7.2 km | 13,494 | 198,956 | 0.27 s | 627 s | 6.5 s | 1.5 s | 1.5 s | 6.8 MB / 1.4 MB |
+
+Laying out stays quick at every size; the drawing is what limits it. **The first drawing grows with the square of the trees**: nearly all of it is spent making the trees' crowns into one shape, and in Chrome closing each crown's outline in a shape that already holds many others costs more the bigger the shape is (20,000 crowns: 5.8 s closed one by one, 6 ms not closed; 80,000: 98 s in one shape, 0.3 s in shapes of 250). The fields' outlines are made the same way. Woods grow with the ground round the town, so the maker's size slider brings many trees: in a forest biome, a town of 2,500 has 446 trees at the first size and 22,510 at the largest; a city of 12,000 has 2,268, then 27,070 at twice the size and 64,660 at the largest (in grassland a third to a half as many). The maker draws its preview after each **Lay out again** and each size, so it stops for as long. **Panning and zooming**: a city map is drawn again whole for each frame of a pan or a zoom (not, as the world map, moved and scaled until it stops), so the times in the "drawn at the opening zoom" column are a frame's: about 7 frames a second on a walled city of 15,000 here, 2 on a city of 100,000.
+
+**Many city maps in one world** (kept through the store as the maker keeps them; the world map a generated one). A save after a change writes the world's record, which holds each city map's streets, squares, walls, districts, fields and trees (the buildings and ground are in its blob, written only when they change); every city map is read into memory when the world opens.
+
+| City maps | Buildings in all | A save after a change | A save after a city map edit | Record | City blobs | Opening (the data) | Memory (JavaScript) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| none | | | | | | | 11 MB |
+| 25 of mixed sizes (each 20: 10 villages, 5 towns, a port, 3 cities, a walled city) | 24,081 | 33 ms | 36 ms | 0.83 MB | 2.4 MB | 72 ms | 24 MB |
+| 50 mixed | 47,538 | 52 ms | 51 ms | 1.6 MB | 4.7 MB | 113 ms | 35 MB |
+| 100 mixed | 115,999 | 150 ms | 146 ms | 3.9 MB | 11.5 MB | 267 ms | 66 MB |
+| 200 mixed | 232,671 | 201 ms | 209 ms | 7.4 MB | 23 MB | 584 ms | 115 MB |
+| 10 cities of 40,000 | 136,855 | 195 ms | 194 ms | 4.1 MB | 13.7 MB | 286 ms | 71 MB |
+| 25 cities of 40,000 | 342,819 | 332 ms | 340 ms | 10.2 MB | 34.4 MB | 725 ms | 162 MB |
+| 50 cities of 40,000 | 685,591 | 550 ms | 576 ms | 20.4 MB | 68.7 MB | 1.4 s | 390 MB |
+
+With 200 mixed: the world opened from its address to the map shown (the last made, a walled city) in 1.1 s; another city map (12,000 people) shown in 0.32 s; exported in 1.1 s (a 32 MB file), imported in 1.3 s. With 50 cities of 40,000: opened to the map shown in 2.8 s, another shown in 1.0 s, exported in 3.1 s (91 MB), imported in 4.0 s. Memory counts JavaScript only, not the drawings.
+
 ## District names kept apart (after part 3)
 
 At part 3's checkpoint two pairs of district names ran into each other on a generated city ("Scholars' Quarter" and "Old Town", "Castle" and "Merchants' Quarter"). Looked into before asking Caleb: each name went where its district had the most room (the spot farthest from its border), at a size from its district's area, and was never checked against the other names; long names are often wider than their district. Part 3 had not caused it: the same 56 generated towns (2,500 to 40,000 people, some on a coast or a river), laid out with the code from before part 3 and with part 3's, gave the same names in the same places, five towns with a pair of names over each other or touching (measured as boxes: the letters' height and width, with a little room), all cities of 25,000 people or more. Caleb's answer:
