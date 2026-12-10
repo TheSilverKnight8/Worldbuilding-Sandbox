@@ -203,11 +203,26 @@ function part<T>(key: object, name: string, make: () => T): T {
   return m.get(name) as T;
 }
 
+/**
+ * Adds a closed outline to `into`. In Chrome, closing an outline costs more the more the path
+ * already holds, so it is made and closed in a small path of its own, then added (size testing,
+ * part 4: 199,000 tree crowns took ten minutes closed in one path, and part of a second this way).
+ */
+function closed(into: Path2D, make: (p: Path2D) => void) {
+  const p = new Path2D();
+  make(p);
+  p.closePath();
+  into.addPath(p);
+}
+
 const line = (path: Path2D, pts: readonly P[], close = false) => {
   if (!pts.length) return;
-  path.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 1; i < pts.length; i++) path.lineTo(pts[i][0], pts[i][1]);
-  if (close) path.closePath();
+  const draw = (p: Path2D) => {
+    p.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) p.lineTo(pts[i][0], pts[i][1]);
+  };
+  if (close) closed(path, draw);
+  else draw(path);
 };
 
 /** Where line (p, direction u) crosses a convex polygon: the stretch inside it, or null. */
@@ -248,13 +263,14 @@ function clump(path: Path2D, x: number, y: number, r: number, k: number) {
     return [x + Math.cos(a) * rr, y + Math.sin(a) * rr];
   };
   const v0 = at(0, 0.8);
-  path.moveTo(v0[0], v0[1]);
-  for (let j = 0; j < n; j++) {
-    const c = at(j + 0.5, 1.15);
-    const v = at(j + 1, 0.8);
-    path.quadraticCurveTo(c[0], c[1], v[0], v[1]);
-  }
-  path.closePath();
+  closed(path, (p) => {
+    p.moveTo(v0[0], v0[1]);
+    for (let j = 0; j < n; j++) {
+      const c = at(j + 0.5, 1.15);
+      const v = at(j + 1, 0.8);
+      p.quadraticCurveTo(c[0], c[1], v[0], v[1]);
+    }
+  });
 }
 
 /** A few blades of grass at (x, y), `h` meters tall. */
@@ -495,13 +511,14 @@ function prepare(city: CityMap): Prepared {
       return [t.x + Math.cos(a) * t.r * 0.84, t.y + Math.sin(a) * t.r * 0.84];
     };
     const v0 = valley(0);
-    crowns.moveTo(v0[0], v0[1]);
-    for (let k = 0; k < bumps; k++) {
-      const a = turn + ((k + 0.5) / bumps) * Math.PI * 2;
-      const v = valley(k + 1);
-      crowns.quadraticCurveTo(t.x + Math.cos(a) * t.r * 1.2, t.y + Math.sin(a) * t.r * 1.2, v[0], v[1]);
-    }
-    crowns.closePath();
+    closed(crowns, (p) => {
+      p.moveTo(v0[0], v0[1]);
+      for (let k = 0; k < bumps; k++) {
+        const a = turn + ((k + 0.5) / bumps) * Math.PI * 2;
+        const v = valley(k + 1);
+        p.quadraticCurveTo(t.x + Math.cos(a) * t.r * 1.2, t.y + Math.sin(a) * t.r * 1.2, v[0], v[1]);
+      }
+    });
     const o = t.r * 0.35;
     shadows.moveTo(t.x + o + t.r, t.y + o);
     shadows.arc(t.x + o, t.y + o, t.r, 0, Math.PI * 2);
