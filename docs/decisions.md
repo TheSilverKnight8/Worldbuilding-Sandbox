@@ -912,6 +912,20 @@ Built from those answers (the builder's choices; nothing was added to the stored
 | Decorations | The world map's three, their sizes in meters: by default a compass rose 144 m across, a ship 42 m, a scale bar 22% of the map's width (as on the world map). A scale bar under a kilometer reads in meters and feet. Drawn over the buildings and landmarks, under the text. |
 | Speed | Each building's drawing is now kept by building (`buildingDrawing` in `src/lib/city/render.ts`), seeded by where it stands rather than its place in the list, so taking one house away changes no other's shading or ruin. Measured (headless Chrome, here): on a walled city of 15,000 people (4,460 buildings), adding a house shows in about 60 ms; working out all the buildings again took 223 ms before this, 14 ms after. |
 
+## District names kept apart (after part 3)
+
+At part 3's checkpoint two pairs of district names ran into each other on a generated city ("Scholars' Quarter" and "Old Town", "Castle" and "Merchants' Quarter"). Looked into before asking Caleb: each name went where its district had the most room (the spot farthest from its border), at a size from its district's area, and was never checked against the other names; long names are often wider than their district. Part 3 had not caused it: the same 56 generated towns (2,500 to 40,000 people, some on a coast or a river), laid out with the code from before part 3 and with part 3's, gave the same names in the same places, five towns with a pair of names over each other or touching (measured as boxes: the letters' height and width, with a little room), all cities of 25,000 people or more. Caleb's answer:
+
+| Question | Caleb |
+| --- | --- |
+| How district names are kept apart | Moved apart: each name goes to the roomiest spot of its own district that is clear of the other names, at its usual size; only where no spot is clear is it drawn smaller until it fits. A name can still reach past its district's edge. |
+
+| Item | Choice |
+| --- | --- |
+| How (`districtNames` in `src/lib/city/render.ts`) | The districts with the least ground are placed first (they have the fewest spots). Each name's spots are on a grid over its ground (23 by 23), the roomiest first; it takes the first whose box, with a third of a letter's height round it, is clear of the names already placed. Failing that, it is tried at 90%, 80%, … down to half its size; failing that too, it goes at half size where it covers the least. Names are measured at the largest they are drawn (the whole map in view); closer in they are smaller round the same middles, so they stay apart at every zoom. They are measured once the map's fonts have come (worked out again then). |
+| Measured (headless Chrome, here) | On the same 56 towns: no names over each other (5 pairs before), 9 of 376 names moved, none drawn smaller. Placing the names takes 8 ms on a city of 12,000 people, 13 ms at 25,000, 18 ms at 40,000; it is done again only when the districts change (each dab of the district brush). |
+| Also fixed | A district added by hand (part 3) has no blocks until it is painted; its name was drawn at the map's top-left corner until then. It now has no name until it has blocks. |
+
 ## City maps (asked after the regional maps)
 
 Caleb kept regional maps as they are, and moved on to city maps, next in the build order. His answers (they replace the earlier city map answers where they differ):

@@ -293,6 +293,57 @@ test('the app places landmarks by the settlement’s kind, clear of the plans, a
   expect(r.town.furrows).toBeGreaterThan(0);
 });
 
+test('district names are kept apart, each on its own district, and a district with no blocks has none', async ({ page }) => {
+  await home(page);
+  const out = await page.evaluate(async () => {
+    const gen = await import('/src/lib/city/generate.ts');
+    const ren = await import('/src/lib/city/render.ts');
+    const geo = await import('/src/lib/city/geometry.ts');
+    const text = await import('/src/lib/map/text.ts');
+    await text.loadMapFonts();
+    const ctx = text.measureContext();
+    const towns: { pop: number; seed: number; sea: boolean }[] = [];
+    // Large cities, where long names met before (Caleb, after part 3).
+    for (let seed = 1; seed <= 8; seed++) towns.push({ pop: 25000, seed, sea: seed % 2 === 1 });
+    towns.push({ pop: 40000, seed: 3, sea: false }, { pop: 40000, seed: 5, sea: false });
+    const result = { towns: 0, names: 0, overlaps: [] as string[], away: [] as string[], empty: null as unknown };
+    for (const t of towns) {
+      const place = { x: 0, y: 0, cell: 0, kind: 'city', population: t.pop, populationGiven: true, water: [], roads: [10, 130, 250], height: 40, rise: { toward: 45, meters: 15 }, hilly: false, groundColor: null, roofColor: '#a04a3a', metersPerUnit: 1000, spacingMeters: 27000, plants: null };
+      const layout = gen.generateCity({ place: place as never, water: (t.sea ? [{ kind: 'sea', side: 20 }] : []) as never, size: gen.defaultSize('city', t.pop), seed: t.seed });
+      const city = { ...layout, id: 'x', settlement: 'y', createdAt: '' };
+      const names = ren.districtNames(city);
+      // Measured at the largest they are drawn: the whole map in view.
+      const spacing = Math.max(city.width, city.height) / 70;
+      const boxes = names.map((n) => {
+        const o = text.textOutline(ctx, n!, spacing);
+        return { name: n!.text, x0: Math.min(...o.map((q) => q[0])), x1: Math.max(...o.map((q) => q[0])), y0: Math.min(...o.map((q) => q[1])), y1: Math.max(...o.map((q) => q[1])) };
+      });
+      for (let i = 0; i < boxes.length; i++)
+        for (let j = i + 1; j < boxes.length; j++) {
+          const [a, b] = [boxes[i], boxes[j]];
+          if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1) result.overlaps.push(`${t.pop}/${t.seed}: ${a.name} / ${b.name}`);
+        }
+      city.districts.forEach((d, i) => {
+        if (!d.areas.some((a) => geo.inside(a, names[i]!.x, names[i]!.y))) result.away.push(`${t.pop}/${t.seed}: ${d.name}`);
+      });
+      result.towns++;
+      result.names += names.length;
+      if (t.seed === 1) {
+        // A district added by hand has no blocks until it is painted: no name, the others as before.
+        const withEmpty = { ...city, districts: [...city.districts, { id: 'new', name: 'Tanners', color: '#888888', areas: [] }] };
+        const n = ren.districtNames(withEmpty);
+        result.empty = { last: n[n.length - 1], others: n.slice(0, -1).every((x) => !!x) };
+      }
+    }
+    return result;
+  });
+  expect(out.towns).toBe(10);
+  expect(out.names).toBeGreaterThan(80);
+  expect(out.overlaps).toEqual([]);
+  expect(out.away).toEqual([]);
+  expect(out.empty).toEqual({ last: null, others: true });
+});
+
 test('a landmark on a city map is linked to a landmark entry, its picture follows the entry, and the entry’s page shows it', async ({ page }) => {
   const errors = collectErrors(page);
   const id = await newWorld(page);

@@ -1,6 +1,6 @@
 import { ATLAS, PAINTERLY } from '../map/render';
 import { PAPER_TILE_PIXELS, paperTexture } from '../map/paper';
-import { drawTexts } from '../map/text';
+import { TEXT_STYLES, drawTexts, fontOf, measureContext, textHeight, textOutline } from '../map/text';
 import { drawDecorations } from '../map/decorations';
 import type { CityBuilding, CityLandmark, CityMap, MapText } from '../world/types';
 import { drawLandmarks, type PictureColors } from './art';
@@ -92,7 +92,7 @@ interface Prepared {
   wallRubble: Path2D | null;
   /** Ruins: grass and bushes over the streets and squares. */
   streetGrowth: { streets: Path2D; tufts: Path2D } | null;
-  districts: { color: string; path: Path2D; edge: Path2D; label: MapText }[];
+  districts: { color: string; path: Path2D; edge: Path2D; label: MapText | null }[];
   contours: { minor: Path2D; major: Path2D };
 }
 
@@ -327,6 +327,105 @@ const cw = (pts: P[]): P[] => {
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += pts[j][0] * pts[i][1] - pts[i][0] * pts[j][1];
   return a < 0 ? pts.slice().reverse() : pts;
 };
+
+/** A district's border: its blocks' edges not shared by two of its own blocks (Caleb: districts are repainted block by block). */
+function outerEdges(areas: readonly P[][]): [P, P][] {
+  const key = (q: P) => `${Math.round(q[0] * 10)},${Math.round(q[1] * 10)}`;
+  const edgeKey = (a: P, b: P) => {
+    const u = key(a);
+    const v = key(b);
+    return u < v ? `${u}|${v}` : `${v}|${u}`;
+  };
+  const count = new Map<string, number>();
+  for (const a of areas) for (let k = 0; k < a.length; k++) count.set(edgeKey(a[k], a[(k + 1) % a.length]), (count.get(edgeKey(a[k], a[(k + 1) % a.length])) ?? 0) + 1);
+  const outer: [P, P][] = [];
+  for (const a of areas) for (let k = 0; k < a.length; k++) if (count.get(edgeKey(a[k], a[(k + 1) % a.length])) === 1) outer.push([a[k], a[(k + 1) % a.length]]);
+  return outer;
+}
+
+/** Whether the map's fonts have come (names measured before then are measured again after). */
+const fontsReady = () => typeof document === 'undefined' || document.fonts.check(fontOf(TEXT_STYLES.region, 20));
+
+/** How much smaller a district's name may be drawn, at most, to keep it clear of the others. */
+const NAME_SHRINK = [1, 0.9, 0.8, 0.7, 0.6, 0.5];
+
+/**
+ * Where each district's name goes, in the districts' order (null for a district with no blocks).
+ * Each name goes where its district has the most room round it (the spot farthest from its
+ * border), unless that would put it over another name: then to the roomiest spot of its own
+ * ground that is clear (Caleb, after part 3: names moved apart). The districts with the least
+ * ground are placed first, as they have the fewest spots. Only where no spot is clear is a name
+ * drawn smaller, down to half its size, until one is. Names are measured at the largest they are
+ * drawn (the whole map in view: spacing S / 70); closer in they are smaller round the same
+ * middles, so they stay apart at every zoom.
+ */
+export function districtNames(city: CityMap): (MapText | null)[] {
+  const S = Math.max(city.width, city.height);
+  const spacing = S / 70;
+  const ctx = measureContext();
+  type Box = { x0: number; y0: number; x1: number; y1: number };
+  const items = city.districts.map((d, i) => {
+    const outer = outerEdges(d.areas);
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const a of d.areas)
+      for (const [x, y] of a) {
+        x0 = Math.min(x0, x);
+        y0 = Math.min(y0, y);
+        x1 = Math.max(x1, x);
+        y1 = Math.max(y1, y);
+      }
+    // Spots on a grid over its ground, the roomiest first.
+    const spots: { x: number; y: number; room: number }[] = [];
+    if (outer.length)
+      for (let j = 1; j < 24; j++)
+        for (let k = 1; k < 24; k++) {
+          const x = x0 + ((x1 - x0) * k) / 24;
+          const y = y0 + ((y1 - y0) * j) / 24;
+          if (!d.areas.some((a) => inside(a, x, y))) continue;
+          let room = Infinity;
+          for (const [a, b] of outer) room = Math.min(room, segDist(x, y, a[0], a[1], b[0], b[1]));
+          spots.push({ x, y, room });
+        }
+    spots.sort((a, b) => b.room - a.room);
+    const area = d.areas.reduce((sum, a) => sum + areaOf(a), 0);
+    return { i, d, spots, area, scale: Math.max(0.45, Math.min(1, Math.sqrt(area) / (S * 0.35))) };
+  });
+  const placed: Box[] = [];
+  const names: (MapText | null)[] = city.districts.map(() => null);
+  const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+  for (const it of [...items].sort((a, b) => a.area - b.area)) {
+    if (!it.spots.length) continue;
+    let chosen: { label: MapText; box: Box } | null = null;
+    let least: { label: MapText; box: Box; over: number } | null = null;
+    for (const f of NAME_SHRINK) {
+      const label: MapText = { id: it.d.id, kind: 'region', text: it.d.name, x: 0, y: 0, scale: it.scale * f };
+      const o = textOutline(ctx, label, spacing);
+      const hw = Math.max(...o.map((q) => Math.abs(q[0])));
+      const hh = Math.max(...o.map((q) => Math.abs(q[1])));
+      // A little room between names: a third of a letter's height.
+      const gap = textHeight(label, spacing) / 3;
+      for (const sp of it.spots) {
+        const box = { x0: sp.x - hw, y0: sp.y - hh, x1: sp.x + hw, y1: sp.y + hh };
+        const wide = { x0: box.x0 - gap, y0: box.y0 - gap, x1: box.x1 + gap, y1: box.y1 + gap };
+        const over = placed.reduce((sum, b) => sum + overlap(wide, b), 0);
+        if (over === 0) {
+          chosen = { label: { ...label, x: sp.x, y: sp.y }, box };
+          break;
+        }
+        if (f === NAME_SHRINK[NAME_SHRINK.length - 1] && (!least || over < least.over)) least = { label: { ...label, x: sp.x, y: sp.y }, box, over };
+      }
+      if (chosen) break;
+    }
+    // No spot clear even at half size: the one where it covers the least.
+    const pick = chosen ?? least!;
+    placed.push(pick.box);
+    names[it.i] = pick.label;
+  }
+  return names;
+}
 
 function prepare(city: CityMap): Prepared {
   const S = Math.max(city.width, city.height);
@@ -603,62 +702,17 @@ function prepare(city: CityMap): Prepared {
     return { walls: { line: wallLine, towers, gates }, rubble: city.kind === 'ruins' ? wallRubble : null };
   });
 
-  const districtsPart = part(city.districts, 'districtsPart', () => {
-  // ---- Districts: their washes, and their names where each has the most room.
-  // A district's ground is its blocks (Caleb: repainted block by block); its border is the
-  // blocks' outer edges, those not shared by two of its own blocks.
-  const districts = city.districts.map((d) => {
-    const path = new Path2D();
-    for (const a of d.areas) line(path, a, true);
-    const key = (q: P) => `${Math.round(q[0] * 10)},${Math.round(q[1] * 10)}`;
-    const count = new Map<string, number>();
-    for (const a of d.areas)
-      for (let k = 0; k < a.length; k++) {
-        const u = key(a[k]);
-        const v = key(a[(k + 1) % a.length]);
-        const e = u < v ? `${u}|${v}` : `${v}|${u}`;
-        count.set(e, (count.get(e) ?? 0) + 1);
-      }
-    const outer: [P, P][] = [];
-    for (const a of d.areas)
-      for (let k = 0; k < a.length; k++) {
-        const u = key(a[k]);
-        const v = key(a[(k + 1) % a.length]);
-        if ((count.get(u < v ? `${u}|${v}` : `${v}|${u}`) ?? 0) === 1) outer.push([a[k], a[(k + 1) % a.length]]);
-      }
-    const edge = new Path2D();
-    for (const [a, b] of outer) line(edge, [a, b]);
-    let best: P = d.areas[0]?.[0] ?? [0, 0];
-    let bestD = -1;
-    let x0 = Infinity;
-    let y0 = Infinity;
-    let x1 = -Infinity;
-    let y1 = -Infinity;
-    for (const a of d.areas)
-      for (const [x, y] of a) {
-        x0 = Math.min(x0, x);
-        y0 = Math.min(y0, y);
-        x1 = Math.max(x1, x);
-        y1 = Math.max(y1, y);
-      }
-    if (outer.length)
-      for (let j = 1; j < 24; j++)
-        for (let i = 1; i < 24; i++) {
-          const x = x0 + ((x1 - x0) * i) / 24;
-          const y = y0 + ((y1 - y0) * j) / 24;
-          if (!d.areas.some((a) => inside(a, x, y))) continue;
-          let m = Infinity;
-          for (const [a, b] of outer) m = Math.min(m, segDist(x, y, a[0], a[1], b[0], b[1]));
-          if (m > bestD) {
-            bestD = m;
-            best = [x, y];
-          }
-        }
-    const area = d.areas.reduce((s, a) => s + areaOf(a), 0);
-    const label: MapText = { id: d.id, kind: 'region', text: d.name, x: best[0], y: best[1], scale: Math.max(0.45, Math.min(1, Math.sqrt(area) / (S * 0.35))) };
-    return { color: d.color, path, edge, label };
-  });
-    return districts;
+  // ---- Districts: their washes, and their names (`districtNames`). Names are measured, so they
+  // are worked out again once the map's fonts have come.
+  const districtsPart = part(city.districts, fontsReady() ? 'districtsPart' : 'districtsPartEarly', () => {
+    const names = districtNames(city);
+    return city.districts.map((d, i) => {
+      const path = new Path2D();
+      for (const a of d.areas) line(path, a, true);
+      const edge = new Path2D();
+      for (const [a, b] of outerEdges(d.areas)) line(edge, [a, b]);
+      return { color: d.color, path, edge, label: names[i] };
+    });
   });
 
   const contours = part(city.ground, 'contours', () => {
@@ -1114,7 +1168,7 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
   // District names grow with the map until they are a fair size on screen, then stay that size:
   // a city map opens close in, where names sized to the whole map would fill the window.
   const nameSpacing = Math.min(spacing, (DISTRICT_NAME_SPACING_PX * dpr) / s);
-  if (opts.districts && pr.districts.length) drawTexts(ctx, pr.districts.map((d) => d.label), nameSpacing, textColors, s);
+  if (opts.districts && pr.districts.length) drawTexts(ctx, pr.districts.flatMap((d) => (d.label ? [d.label] : [])), nameSpacing, textColors, s);
   if (city.texts.length) drawTexts(ctx, city.texts, CITY_TEXT_SPACING, textColors, s);
   ctx.restore();
 
