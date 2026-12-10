@@ -137,13 +137,15 @@ test('the map list switches between the world map and a regional map, renames an
   await saved(page);
   const after = await openWorld(page);
   expect(after.regionalMaps).toEqual([]);
-  const left = await page.evaluate(async (w) => {
-    const blobs = await (window as unknown as Win).__wb.db.listBlobs(w.id);
-    const ids = new Set(blobs.map((b) => b.id));
-    const r = w.regionalMaps[0].map;
-    return { graph: r.graphBlob === w.map!.graphBlob && ids.has(r.graphBlob), rest: [r.landBlob, r.biomeBlob, r.elevationBlob, r.regions.nation.blob].filter((id) => ids.has(id)) };
-  }, world);
-  expect(left).toEqual({ graph: true, rest: [] });
+  // Its blobs are deleted after the save, one by one: waited for.
+  const left = () =>
+    page.evaluate(async (w) => {
+      const blobs = await (window as unknown as Win).__wb.db.listBlobs(w.id);
+      const ids = new Set(blobs.map((b) => b.id));
+      const r = w.regionalMaps[0].map;
+      return { graph: r.graphBlob === w.map!.graphBlob && ids.has(r.graphBlob), rest: [r.landBlob, r.biomeBlob, r.elevationBlob, r.regions.nation.blob].filter((id) => ids.has(id)) };
+    }, world);
+  await expect.poll(left).toEqual({ graph: true, rest: [] });
   expect(errors).toEqual([]);
 });
 

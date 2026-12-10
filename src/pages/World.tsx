@@ -7,7 +7,7 @@ import { ButtonLink, Spinner, cx } from '../components/ui';
 const EntriesView = lazy(() => import('../entries/EntriesView').then((m) => ({ default: m.EntriesView })));
 const DiplomacyView = lazy(() => import('../diplomacy/DiplomacyView').then((m) => ({ default: m.DiplomacyView })));
 const TimelineView = lazy(() => import('../timeline/TimelineView').then((m) => ({ default: m.TimelineView })));
-import { closeWorld, dismissNotice, getMap, openWorld, shownMapInfo, useApp } from '../lib/store';
+import { cityLoaded, closeWorld, dismissNotice, getMap, openWorld, shownMapInfo, useApp } from '../lib/store';
 import { WORLD_MAP } from '../lib/world/maps';
 import { MapEditor } from '../map/MapEditor';
 import { MapSetup } from '../map/MapSetup';
@@ -45,8 +45,14 @@ export function WorldPage() {
         <div className={cx('h-full', view !== 'map' && 'hidden')}>
           <ScreenError what="the map" resetKey={`${mapKey}:${cityKey ?? ''}:${makingCity ?? ''}`}>{makingCity ? (
             <CityMaker key={makingCity} world={open.world} settlement={makingCity} />
-          ) : city ? (
+          ) : city && cityLoaded(city.id) ? (
             <CityView key={city.id} world={open.world} city={city} />
+          ) : city ? (
+            // Only the city map shown is kept in memory: another is read when shown (Caleb, after size testing).
+            <div className="flex h-full items-center justify-center gap-3 text-muted" data-testid="city-opening">
+              <Spinner />
+              Opening the city map…
+            </div>
           ) : map && data ? (
             <MapEditor key={mapKey} world={open.world} map={map} graph={data.graph} active={view === 'map'} />
           ) : (

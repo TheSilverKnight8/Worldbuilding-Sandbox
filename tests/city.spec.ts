@@ -221,14 +221,26 @@ test('a settlement’s city map is made from its page, kept, listed and shown in
   await page.locator('input[type=file]').setInputFiles({ name: 'City world.world.json', mimeType: 'application/json', buffer: readFileSync(file) });
   await page.getByRole('button', { name: 'Open' }).click();
   await page.waitForFunction(() => (window as unknown as Win).__wb?.getState().open.kind === 'ready');
-  expect((await openWorld(page)).cityMaps[0].buildings).toEqual(city.buildings);
   await saved(page);
-  const restored = await page.evaluate(async (worldId) => {
-    const db = (window as unknown as Win).__wb.db;
-    const doc = (await db.readDoc(worldId))!.doc as { cityMaps: Record<string, unknown>[] };
-    return { inRecord: 'buildings' in doc.cityMaps[0], blob: !!(await db.getBlob(worldId, doc.cityMaps[0].itemsBlob as string)) };
-  }, id);
-  expect(restored).toEqual({ inRecord: false, blob: true });
+  expect(await inStorage()).toEqual(storedApart);
+
+  // Only the city map shown is kept in memory (Caleb, after size testing): with the world map shown
+  // instead, it is let go of once saved, keeping only what is in the record; shown, it is read again whole.
+  await expect(page.getByTestId('city-note')).toBeVisible();
+  await page.getByTitle('The world’s maps').click();
+  await page.getByRole('menuitem', { name: 'World map' }).click();
+  await expect(page.getByTestId('city-note')).toHaveCount(0);
+  await saved(page);
+  const hidden = (await openWorld(page)).cityMaps[0];
+  expect({ buildings: hidden.buildings.length, streets: hidden.streets.length, landmarks: hidden.landmarks }).toEqual({ buildings: 0, streets: 0, landmarks: city.landmarks });
+  await page.getByTitle('The world’s maps').click();
+  await page.getByRole('group', { name: 'City maps' }).getByRole('menuitem', { name: 'Harrowgate' }).click();
+  await expect(page.getByTestId('city-note')).toBeVisible();
+  const shown = (await openWorld(page)).cityMaps[0];
+  expect(shown.buildings).toEqual(city.buildings);
+  expect(shown.streets).toEqual(city.streets);
+  expect(shown.trees).toEqual(city.trees);
+  expect(shown.ground).toEqual(city.ground);
   expect(errors).toEqual([]);
 });
 
@@ -398,7 +410,10 @@ test('a landmark on a city map is linked to a landmark entry, its picture follow
   expect(temple.entry).toBeUndefined();
   const landmark = async () => (await openWorld(page)).cityMaps[0].landmarks.find((l) => l.id === temple.id)!;
 
-  // Clicked on the map: the panel. The readout names it under the pointer.
+  // Clicked on the map: the panel. The readout names it under the pointer. (The whole map fitted
+  // first: the town's landmarks are then toward the window's middle, clear of the panels over its edges.)
+  await page.getByRole('button', { name: 'Fit the map in the window' }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as Record<string, () => { scale: number }>).__wbCityView().scale)).toBeLessThan(2);
   const at = await page.evaluate(([x, y]) => {
     const v = (window as unknown as Record<string, () => { x: number; y: number; scale: number; left: number; top: number }>).__wbCityView();
     return { x: v.left + v.x + x * v.scale, y: v.top + v.y + y * v.scale };

@@ -235,6 +235,57 @@ function readCityGround(v: unknown): CityGround {
   };
 }
 
+/** The bulk of a city map (stored in its blob, `CITY_FIELDS` in the store): what reads of its buildings, ground, streets, squares, walls, fields and trees. */
+export function readCityBulk(r: Record<string, unknown>): Pick<CityMap, 'buildings' | 'ground' | 'streets' | 'squares' | 'walls' | 'fields' | 'trees'> {
+  const streets: CityStreet[] = (Array.isArray(r.streets) ? r.streets.slice(0, 100000) : [])
+    .map((x) => rec(x))
+    .filter((x) => isStr(x.id) && isStr(x.kind) && STREET_KINDS.has(x.kind))
+    .map((x) => ({ id: x.id as string, kind: x.kind as CityStreet['kind'], points: readPoints(x.points), width: isPos(x.width) ? x.width : 4 }))
+    .filter((x) => x.points.length >= 2);
+  const walls: CityWall[] = (Array.isArray(r.walls) ? r.walls.slice(0, 1000) : [])
+    .map((x) => rec(x))
+    .filter((x) => isStr(x.id))
+    .map((x) => ({
+      id: x.id as string,
+      points: readPoints(x.points),
+      closed: x.closed === true,
+      towers: readPoints(x.towers),
+      gates: (Array.isArray(x.gates) ? x.gates.slice(0, 1000) : []).map((q) => rec(q)).filter((q) => isNum(q.x) && isNum(q.y)).map((q) => ({ x: q.x as number, y: q.y as number, angle: isNum(q.angle) ? q.angle : 0 })),
+    }))
+    .filter((x) => x.points.length >= 2);
+  const fields: CityField[] = (Array.isArray(r.fields) ? r.fields.slice(0, 100000) : [])
+    .map((x) => rec(x))
+    .map((x) => {
+      const f: CityField = { points: readPoints(x.points, 1000) };
+      if (isNum(x.furrows)) f.furrows = x.furrows;
+      return f;
+    })
+    .filter((f) => f.points.length >= 3);
+  const trees: CityTree[] = (Array.isArray(r.trees) ? r.trees.slice(0, 200000) : [])
+    .map((x) => rec(x))
+    .filter((x) => isNum(x.x) && isNum(x.y) && isPos(x.r))
+    .map((x) => ({ x: x.x as number, y: x.y as number, r: x.r as number }));
+  const buildings: CityBuilding[] = (Array.isArray(r.buildings) ? r.buildings.slice(0, MAX_CITY_BUILDINGS) : [])
+    .map((x) => rec(x))
+    .map((x) => {
+      const b: CityBuilding = { points: readPoints(x.points, 64) };
+      if (isStr(x.district)) b.district = x.district;
+      if (x.roofless === true) b.roofless = true;
+      if (x.gone === true) b.gone = true;
+      return b;
+    })
+    .filter((b) => b.points.length >= 3);
+  return {
+    streets,
+    squares: (Array.isArray(r.squares) ? r.squares.slice(0, 1000) : []).map((a) => readPoints(a, 1000)).filter((a) => a.length >= 3),
+    walls,
+    fields,
+    trees,
+    buildings,
+    ground: readCityGround(r.ground),
+  };
+}
+
 /** City maps that make sense: an ID, a settlement entry that is there (at most one map each), a size, and what reads of the rest. */
 function readCityMaps(v: unknown, records: Record<string, WorldRecord>): CityMap[] {
   if (!Array.isArray(v)) return [];
@@ -258,22 +309,6 @@ function readCityMaps(v: unknown, records: Record<string, WorldRecord>): CityMap
         if (isPos(w.width)) out.width = w.width;
         return out;
       });
-    const streets: CityStreet[] = (Array.isArray(r.streets) ? r.streets.slice(0, 100000) : [])
-      .map((x) => rec(x))
-      .filter((x) => isStr(x.id) && isStr(x.kind) && STREET_KINDS.has(x.kind))
-      .map((x) => ({ id: x.id as string, kind: x.kind as CityStreet['kind'], points: readPoints(x.points), width: isPos(x.width) ? x.width : 4 }))
-      .filter((x) => x.points.length >= 2);
-    const walls: CityWall[] = (Array.isArray(r.walls) ? r.walls.slice(0, 1000) : [])
-      .map((x) => rec(x))
-      .filter((x) => isStr(x.id))
-      .map((x) => ({
-        id: x.id as string,
-        points: readPoints(x.points),
-        closed: x.closed === true,
-        towers: readPoints(x.towers),
-        gates: (Array.isArray(x.gates) ? x.gates.slice(0, 1000) : []).map((q) => rec(q)).filter((q) => isNum(q.x) && isNum(q.y)).map((q) => ({ x: q.x as number, y: q.y as number, angle: isNum(q.angle) ? q.angle : 0 })),
-      }))
-      .filter((x) => x.points.length >= 2);
     const districts: CityDistrict[] = (Array.isArray(r.districts) ? r.districts.slice(0, 1000) : [])
       .map((x) => rec(x))
       .filter((x) => isStr(x.id))
@@ -291,28 +326,7 @@ function readCityMaps(v: unknown, records: Record<string, WorldRecord>): CityMap
         if (isStr(x.entry) && records[x.entry]?.kind === 'landmark') l.entry = x.entry;
         return l;
       });
-    const fields: CityField[] = (Array.isArray(r.fields) ? r.fields.slice(0, 100000) : [])
-      .map((x) => rec(x))
-      .map((x) => {
-        const f: CityField = { points: readPoints(x.points, 1000) };
-        if (isNum(x.furrows)) f.furrows = x.furrows;
-        return f;
-      })
-      .filter((f) => f.points.length >= 3);
-    const trees: CityTree[] = (Array.isArray(r.trees) ? r.trees.slice(0, 200000) : [])
-      .map((x) => rec(x))
-      .filter((x) => isNum(x.x) && isNum(x.y) && isPos(x.r))
-      .map((x) => ({ x: x.x as number, y: x.y as number, r: x.r as number }));
-    const buildings: CityBuilding[] = (Array.isArray(r.buildings) ? r.buildings.slice(0, MAX_CITY_BUILDINGS) : [])
-      .map((x) => rec(x))
-      .map((x) => {
-        const b: CityBuilding = { points: readPoints(x.points, 64) };
-        if (isStr(x.district)) b.district = x.district;
-        if (x.roofless === true) b.roofless = true;
-        if (x.gone === true) b.gone = true;
-        return b;
-      })
-      .filter((b) => b.points.length >= 3);
+    const bulk = readCityBulk(r);
     out.push({
       id: r.id,
       settlement: r.settlement,
@@ -326,17 +340,17 @@ function readCityMaps(v: unknown, records: Record<string, WorldRecord>): CityMap
       // The settlement icons' own roof color when it has none (DEFAULT_ROOF in map/terrain.ts).
       roof: isHex(r.roof) ? (r.roof as string) : '#a8553c',
       water,
-      streets,
-      squares: (Array.isArray(r.squares) ? r.squares.slice(0, 1000) : []).map((a) => readPoints(a, 1000)).filter((a) => a.length >= 3),
-      walls,
+      streets: bulk.streets,
+      squares: bulk.squares,
+      walls: bulk.walls,
       districts,
       landmarks,
-      fields,
-      trees,
+      fields: bulk.fields,
+      trees: bulk.trees,
       texts: readTexts(r.texts),
       decorations: readDecorations(r.decorations),
-      buildings,
-      ground: readCityGround(r.ground),
+      buildings: bulk.buildings,
+      ground: bulk.ground,
     });
   }
   return out;
