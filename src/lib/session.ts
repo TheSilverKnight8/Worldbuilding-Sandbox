@@ -68,3 +68,8 @@ export const setRoutesShown = (worldId: string, on: boolean) => routesFor(worldI
 
 /** The map a world was last shown on (format 14: the world map or a regional map's key), remembered per world. */
 export const lastMapFor = (worldId: string) => stored(`worldbuilding-sandbox:last-map:${worldId}`);
+
+/** Whether a city map's districts (their colors and names) are shown (format 15), per world; shown unless switched off. */
+const cityDistrictsFor = (worldId: string) => stored(`worldbuilding-sandbox:city-districts:${worldId}`);
+export const cityDistrictsShownFor = (worldId: string) => cityDistrictsFor(worldId).get() !== 'off';
+export const setCityDistrictsShown = (worldId: string, on: boolean) => cityDistrictsFor(worldId).set(on ? 'on' : 'off');

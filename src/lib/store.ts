@@ -15,7 +15,9 @@ import { KIND_LABEL, linksIn, withoutRef, type EntryKind } from './world/entries
 import { WORLD_MAP, mapInfoOf, withEveryMap, withMapInfo } from './world/maps';
 import { lastMapFor } from './session';
 import { checkBox, sectionItems, type RegionBox } from './map/regional';
-import { metaOf, type BiomeFields, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type RegionalMap, type River, type Road, type Decoration, type RegionLayer, REGION_LAYERS, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
+import type { CityLayout } from './city/generate';
+import { isPlaced } from './city/place';
+import { metaOf, type BiomeFields, type CityMap, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type RegionalMap, type River, type Road, type Decoration, type RegionLayer, REGION_LAYERS, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
 
 export interface SaveStatus {
   state: 'saved' | 'saving' | 'error';
@@ -54,6 +56,10 @@ export interface AppState {
   mapsLoaded: number;
   /** A regional map is being made: its box is being chosen on the world map. */
   makingRegional: boolean;
+  /** The city map shown in the Map view instead of the map (format 15), or null. */
+  cityKey: string | null;
+  /** The settlement whose city map is being made (its preview shown in the Map view), or null. */
+  makingCity: string | null;
 }
 
 let state: AppState = {
@@ -66,6 +72,8 @@ let state: AppState = {
   mapKey: WORLD_MAP,
   mapsLoaded: 0,
   makingRegional: false,
+  cityKey: null,
+  makingCity: null,
 };
 
 export function dismissNotice() {
@@ -139,7 +147,7 @@ const FULL = `There are already ${MAX_WORLDS} worlds, the most the app holds. De
 export async function createWorld(name: string): Promise<Result<string>> {
   if (state.worlds.length >= MAX_WORLDS) return { ok: false, reason: FULL, full: true };
   const now = new Date().toISOString();
-  const doc: WorldDoc = { id: newId(), name: name.trim() || 'Untitled world', createdAt: now, updatedAt: now, records: {}, map: null, regionalMaps: [] };
+  const doc: WorldDoc = { id: newId(), name: name.trim() || 'Untitled world', createdAt: now, updatedAt: now, records: {}, map: null, regionalMaps: [], cityMaps: [] };
   try {
     await writeWorld(metaOf(doc), { id: doc.id, version: FORMAT_VERSION, doc });
   } catch (e) {
@@ -259,7 +267,7 @@ export async function openWorld(id: string) {
       world = { ...s.doc, map: s.map };
       seeded = true;
     }
-    set({ open: { kind: 'ready', world }, save: { state: 'saved' }, mapKey: WORLD_MAP, makingRegional: false });
+    set({ open: { kind: 'ready', world }, save: { state: 'saved' }, mapKey: WORLD_MAP, makingRegional: false, cityKey: null, makingCity: null });
     emitMap('all');
     // The regional maps' items read from their own blobs are saved as they are. Those that were not
     // (in the record, from an imported file; or unreadable), and all of them when the world was
@@ -269,15 +277,21 @@ export async function openWorld(id: string) {
       if (stored.version === FORMAT_VERSION && whole.fromBlob.has(r.id)) savedItems.set(r.id, itemsOf(r.map));
       else itemsToWrite = true;
     }
+    for (const c of world.cityMaps) {
+      if (stored.version === FORMAT_VERSION && whole.fromBlob.has(c.id)) savedItems.set(c.id, cityItemsOf(c));
+      else itemsToWrite = true;
+    }
     // A world saved by an older version of the app is saved again in the current format.
     if (stored.version < FORMAT_VERSION || lostMap || seeded || riversFitted || itemsToWrite) markDirty();
     const notices: string[] = [];
     if (lostMap) notices.push('Part of this map’s stored data could not be read and was reset.');
     if (whole.lost) notices.push(`The icons, rivers, roads and text of ${whole.lost === 1 ? 'a regional map' : `${whole.lost} regional maps`} could not be read.`);
+    if (whole.lostCities) notices.push(`The buildings and ground of ${whole.lostCities === 1 ? 'a city map' : `${whole.lostCities} city maps`} could not be read.`);
     if (notices.length) set({ notice: notices.join(' ') });
     // The map shown last time, if it was a regional map that is still there.
     const last = lastMapFor(id).get();
     if (last && last !== WORLD_MAP && world.regionalMaps.some((r) => r.id === last)) await openMap(last);
+    else if (last?.startsWith(CITY_PREFIX) && world.cityMaps.some((c) => c.id === last.slice(CITY_PREFIX.length))) openCity(last.slice(CITY_PREFIX.length));
   } catch (e) {
     if (stale()) return;
     unlock();
@@ -293,7 +307,7 @@ export async function closeWorld() {
   loadingMaps.clear();
   dirtyLayers.clear();
   savedItems.clear();
-  if (state.open.kind !== 'none') set({ open: { kind: 'none' }, notice: null, mapKey: WORLD_MAP, makingRegional: false });
+  if (state.open.kind !== 'none') set({ open: { kind: 'none' }, notice: null, mapKey: WORLD_MAP, makingRegional: false, cityKey: null, makingCity: null });
 }
 
 /** Changes the open world. Every change goes through here, and saves by itself. */
@@ -401,18 +415,31 @@ function changedItems(doc: WorldDoc) {
     ITEM_FIELDS.forEach((f, i) => (body[f] = refs[i]));
     out.push({ id: r.id, refs, blob: { worldId: doc.id, id: itemsBlobOf(r.map), type: 'application/json', data: new Blob([JSON.stringify(body)], { type: 'application/json' }) } });
   }
+  for (const c of doc.cityMaps) {
+    const refs = cityItemsOf(c);
+    const last = savedItems.get(c.id);
+    if (last && last.every((v, i) => v === refs[i])) continue;
+    const body: Record<string, unknown> = { version: FORMAT_VERSION };
+    CITY_FIELDS.forEach((f, i) => (body[f] = refs[i]));
+    out.push({ id: c.id, refs, blob: { worldId: doc.id, id: cityBlobOf(c.id), type: 'application/json', data: new Blob([JSON.stringify(body)], { type: 'application/json' }) } });
+  }
   return out;
 }
 
-/** The world as it is stored: its regional maps without their items, which are in their blobs. */
+/** The world as it is stored: its regional maps without their items, and its city maps without their buildings and ground, which are in their blobs. */
 function storedForm(doc: WorldDoc): unknown {
-  if (!doc.regionalMaps.length) return doc;
+  if (!doc.regionalMaps.length && !doc.cityMaps.length) return doc;
   return {
     ...doc,
     regionalMaps: doc.regionalMaps.map((r) => {
       const map: Partial<MapInfo> = { ...r.map };
       for (const f of ITEM_FIELDS) delete map[f];
       return { ...r, map, itemsBlob: itemsBlobOf(r.map) };
+    }),
+    cityMaps: doc.cityMaps.map((c) => {
+      const rest: Partial<CityMap> = { ...c };
+      for (const f of CITY_FIELDS) delete rest[f];
+      return { ...rest, itemsBlob: cityBlobOf(c.id) };
     }),
   };
 }
@@ -428,7 +455,30 @@ async function withItems(worldId: string, raw: unknown) {
   const blobs = new Set<string>();
   const fromBlob = new Set<string>();
   let lost = 0;
-  if (!isObj(raw) || !Array.isArray(raw.regionalMaps)) return { doc: raw, blobs, fromBlob, lost };
+  let lostCities = 0;
+  if (!isObj(raw)) return { doc: raw, blobs, fromBlob, lost, lostCities };
+  // City maps' buildings and ground (format 15).
+  const cityMaps = !Array.isArray(raw.cityMaps)
+    ? raw.cityMaps
+    : await Promise.all(
+        raw.cityMaps.map(async (item: unknown) => {
+          if (!isObj(item) || typeof item.itemsBlob !== 'string') return item;
+          blobs.add(item.itemsBlob);
+          try {
+            const b = await getBlob(worldId, item.itemsBlob);
+            const v: unknown = b ? JSON.parse(await b.data.text()) : null;
+            if (!isObj(v)) throw new Error('unreadable');
+            const whole: Record<string, unknown> = { ...item };
+            for (const f of CITY_FIELDS) whole[f] = v[f];
+            if (typeof item.id === 'string') fromBlob.add(item.id);
+            return whole;
+          } catch {
+            lostCities++;
+            return item;
+          }
+        }),
+      );
+  if (!Array.isArray(raw.regionalMaps)) return { doc: { ...raw, cityMaps }, blobs, fromBlob, lost, lostCities };
   const regionalMaps = await Promise.all(
     raw.regionalMaps.map(async (item: unknown) => {
       if (!isObj(item) || !isObj(item.map) || typeof item.itemsBlob !== 'string') return item;
@@ -447,8 +497,14 @@ async function withItems(worldId: string, raw: unknown) {
       }
     }),
   );
-  return { doc: { ...raw, regionalMaps }, blobs, fromBlob, lost };
+  return { doc: { ...raw, regionalMaps, cityMaps }, blobs, fromBlob, lost, lostCities };
 }
+
+// A city map's buildings and ground (format 15) are stored apart the same way: they are the bulk
+// of it, and change only when it is edited.
+const CITY_FIELDS = ['buildings', 'ground'] as const;
+const cityBlobOf = (id: string) => `${id}-city`;
+const cityItemsOf = (c: CityMap): unknown[] => CITY_FIELDS.map((f) => c[f]);
 
 // ---------------------------------------------------------------- export and import
 
@@ -646,7 +702,7 @@ function scrubDeleted(key: string, data: MapData) {
 export async function openMap(key: string): Promise<Result> {
   const doc = openDoc();
   if (!doc) return { ok: false, reason: 'No world is open.' };
-  if (key === state.mapKey) return { ok: true, value: undefined };
+  if (key === state.mapKey && !state.cityKey && !state.makingCity) return { ok: true, value: undefined };
   if (!mapInfoOf(doc, key)) return { ok: false, reason: 'That map is not in this world.' };
   const data = await ensureMap(key);
   const now = openDoc();
@@ -656,7 +712,7 @@ export async function openMap(key: string): Promise<Result> {
     return { ok: false, reason: 'This map’s stored data could not be read.' };
   }
   // A regional map's box is chosen on the world map: showing another map stops choosing it.
-  set({ mapKey: key, ...(key !== WORLD_MAP ? { makingRegional: false } : {}) });
+  set({ mapKey: key, cityKey: null, makingCity: null, ...(key !== WORLD_MAP ? { makingRegional: false } : {}) });
   lastMapFor(doc.id).set(key === WORLD_MAP ? null : key);
   // Only the world map and the map shown stay loaded (Caleb, after size testing); another is read again when needed. One not saved yet stays until it is.
   for (const k of [...loadedMaps.keys()]) if (k !== WORLD_MAP && k !== key && !dirtyLayers.has(k) && !savingLayers.has(k)) loadedMaps.delete(k);
@@ -797,6 +853,64 @@ export async function makeRegionalMap(name: string, box: RegionBox): Promise<Res
   const shown = await openMap(r.value);
   if (!shown.ok) return shown;
   return r;
+}
+
+// ---------------------------------------------------------------- city maps (format 15)
+
+/** How a city map is remembered as the map last shown (`lastMapFor`). */
+const CITY_PREFIX = 'city:';
+
+/** Shows a city map in the Map view, in place of the map. */
+export function openCity(id: string) {
+  const doc = openDoc();
+  if (!doc?.cityMaps.some((c) => c.id === id)) return;
+  set({ cityKey: id, makingCity: null, makingRegional: false });
+  lastMapFor(doc.id).set(`${CITY_PREFIX}${id}`);
+}
+
+/** Starts making a settlement's city map: its preview is shown in the Map view. It needs its place on the world map (Caleb). */
+export function startCity(settlement: string): Result {
+  const doc = openDoc();
+  if (!doc) return { ok: false, reason: 'No world is open.' };
+  if (doc.records[settlement]?.kind !== 'settlement') return { ok: false, reason: 'A city map is made for a settlement.' };
+  if (doc.cityMaps.some((c) => c.settlement === settlement)) return { ok: false, reason: 'This settlement already has a city map.' };
+  if (!doc.map || !getWorldMap()) return { ok: false, reason: 'A city map is made from the world map, and this world has none yet.' };
+  if (!isPlaced(doc, settlement)) return { ok: false, reason: 'Place the settlement on the world map first: its city map is made from the ground round it there.' };
+  set({ makingCity: settlement, makingRegional: false });
+  return { ok: true, value: undefined };
+}
+
+/** Stops making a city map (kept or not). */
+export function endCity() {
+  if (state.makingCity) set({ makingCity: null });
+}
+
+/** Keeps a city map laid out for a settlement, and shows it. Returns its ID. */
+export function keepCity(settlement: string, layout: CityLayout): Result<string> {
+  const doc = openDoc();
+  if (!doc) return { ok: false, reason: 'No world is open.' };
+  if (doc.records[settlement]?.kind !== 'settlement') return { ok: false, reason: 'The settlement is no longer in this world.' };
+  if (doc.cityMaps.some((c) => c.settlement === settlement)) return { ok: false, reason: 'This settlement already has a city map.' };
+  const id = newId();
+  const city: CityMap = { ...layout, id, settlement, createdAt: new Date().toISOString() };
+  updateWorld((d) => ({ ...d, cityMaps: [...d.cityMaps, city] }));
+  openCity(id);
+  return { ok: true, value: id };
+}
+
+/** Deletes a city map and its stored buildings and ground. */
+export async function deleteCityMap(id: string) {
+  const doc = openDoc();
+  if (!doc?.cityMaps.some((c) => c.id === id)) return;
+  if (state.cityKey === id) {
+    set({ cityKey: null });
+    lastMapFor(doc.id).set(state.mapKey === WORLD_MAP ? null : state.mapKey);
+  }
+  updateWorld((d) => ({ ...d, cityMaps: d.cityMaps.filter((c) => c.id !== id) }));
+  await flushSaves();
+  savedItems.delete(id);
+  await deleteBlob(doc.id, cityBlobOf(id)).catch(() => undefined);
+  void refreshStorage();
 }
 
 async function loadMap(worldId: string, m: MapInfo): Promise<{ data: MapData; reset: boolean } | null> {
@@ -1125,6 +1239,9 @@ export async function deleteEntry(id: string) {
   const doc = openDoc();
   const r = doc?.records[id];
   if (!doc || !r) return;
+  // A settlement's city map goes with it (Caleb).
+  for (const c of doc.cityMaps) if (c.settlement === id) await deleteCityMap(c.id);
+  if (state.makingCity === id) endCity();
   if (r.kind === 'biome') deleteBiome(id);
   else if (r.kind === 'nation' || r.kind === 'culture' || r.kind === 'faction') deleteRegionEntry(id, r.kind);
   else
@@ -1148,7 +1265,9 @@ export async function deleteEntry(id: string) {
       void _gone;
       return rest as T;
     };
-    const next = withEveryMap(d, (map) => (map.icons.some((i) => i.entry === id) || map.texts.some((t) => t.entry === id) ? { ...map, icons: map.icons.map(drop), texts: map.texts.map(drop) } : map));
+    let next = withEveryMap(d, (map) => (map.icons.some((i) => i.entry === id) || map.texts.some((t) => t.entry === id) ? { ...map, icons: map.icons.map(drop), texts: map.texts.map(drop) } : map));
+    // Landmarks on city maps linked to it stay, as plain buildings.
+    if (next.cityMaps.some((c) => c.landmarks.some((l) => l.entry === id))) next = { ...next, cityMaps: next.cityMaps.map((c) => (c.landmarks.some((l) => l.entry === id) ? { ...c, landmarks: c.landmarks.map(drop) } : c)) };
     return records === d.records ? next : { ...next, records };
   });
   for (const b of r.images ?? []) await deleteBlob(doc.id, b).catch(() => undefined);

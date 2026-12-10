@@ -55,7 +55,7 @@ export function EntriesView({ world, entryId }: { world: WorldDoc; entryId: stri
       body:
         entry.kind === 'biome'
           ? 'The biome is also taken off the map: land painted with it is left with no biome. Its images are deleted.'
-          : 'Its fields, free write and images are deleted. Other entries stop pointing at it; links to it in their text show it as deleted.',
+          : `Its fields, free write and images are deleted${world.cityMaps.some((c) => c.settlement === entry.id) ? ', and its city map with them' : ''}. Other entries stop pointing at it; links to it in their text show it as deleted.`,
       confirm: 'Delete',
       danger: true,
     });

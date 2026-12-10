@@ -11,6 +11,8 @@ import { closeWorld, dismissNotice, getMap, openWorld, shownMapInfo, useApp } fr
 import { WORLD_MAP } from '../lib/world/maps';
 import { MapEditor } from '../map/MapEditor';
 import { MapSetup } from '../map/MapSetup';
+import { CityMaker } from '../city/CityMaker';
+import { CityView } from '../city/CityView';
 
 /** Inside one world: the map (or setting it up), or the entries. */
 export function WorldPage() {
@@ -22,6 +24,9 @@ export function WorldPage() {
   const notice = useApp((s) => s.notice);
   // The map shown: the world map or one of its regional maps (format 14). Its editor starts afresh for each map.
   const mapKey = useApp((s) => s.mapKey);
+  // Or a city map (format 15), or one being made.
+  const cityKey = useApp((s) => s.cityKey);
+  const makingCity = useApp((s) => s.makingCity);
 
   useEffect(() => {
     void openWorld(id);
@@ -32,12 +37,17 @@ export function WorldPage() {
   if (open.kind === 'ready' && open.world.id === id) {
     const map = shownMapInfo(open.world);
     const data = getMap();
+    const city = cityKey ? (open.world.cityMaps.find((c) => c.id === cityKey) ?? null) : null;
     return (
       <div className="relative h-full">
         {/* The map stays as it was (view, tools, undo) while the entries are shown. */}
         {/* Each view has its own crash safety: one failing leaves the others (and the map's view and undo history) as they were. */}
         <div className={cx('h-full', view !== 'map' && 'hidden')}>
-          <ScreenError what="the map" resetKey={mapKey}>{map && data ? (
+          <ScreenError what="the map" resetKey={`${mapKey}:${cityKey ?? ''}:${makingCity ?? ''}`}>{makingCity ? (
+            <CityMaker key={makingCity} world={open.world} settlement={makingCity} />
+          ) : city ? (
+            <CityView key={city.id} world={open.world} city={city} />
+          ) : map && data ? (
             <MapEditor key={mapKey} world={open.world} map={map} graph={data.graph} active={view === 'map'} />
           ) : (
             view === 'map' && mapKey === WORLD_MAP && !open.world.map && <MapSetup />

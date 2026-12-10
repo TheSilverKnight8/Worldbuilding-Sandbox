@@ -1,0 +1,742 @@
+import { ATLAS, PAINTERLY } from '../map/render';
+import { PAPER_TILE_PIXELS, paperTexture } from '../map/paper';
+import { drawTexts } from '../map/text';
+import type { CityMap, MapText } from '../world/types';
+import { areaOf, clipHalf, crossAt, inside, offsetLine, segDist, sizeAcross, type P } from './geometry';
+
+// Drawing a city map (format 15), in the world's look (Caleb: the same medieval drawn style as
+// the maps): the atlas, ink on parchment, and the painterly look, in color. Buildings are drawn
+// from above, as plans with their roofs; walls, towers and gates; streets; the fields, woods and
+// water round the town. What is drawn is worked out once for each city map and kept while it is
+// shown (paths in meters, drawn at any zoom).
+
+/** Where the city map is on screen: meter (mx, my) is at (x + mx * scale, y + my * scale) CSS pixels. */
+export interface CityView {
+  x: number;
+  y: number;
+  scale: number;
+}
+
+export interface CityDrawOptions {
+  look: 'atlas' | 'painterly';
+  /** The districts' colors and names. */
+  districts: boolean;
+  /** Contour lines (as the world map's elevation overlay). */
+  elevation: boolean;
+}
+
+/** The atlas look's tones over the paper, and its building and tree fills. */
+const CITY_ATLAS = {
+  roof: 'rgba(246, 236, 212, 0.92)',
+  crown: 'rgba(238, 230, 204, 0.96)',
+  street: 'rgba(246, 238, 218, 0.75)',
+  wall: '#4a3b2a',
+};
+const CITY_PAINTERLY = {
+  street: '#d8c8a2',
+  road: '#cdb68a',
+  square: '#d9ccab',
+  wall: '#a39a8a',
+  wallInk: '#3f3a33',
+  ink: '#3b2a20',
+};
+
+// ---------------------------------------------------------------- colors
+
+function rgbOf(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+const hexOf = (c: number[]) => `#${c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')}`;
+/** A color moved toward white (t > 0) or black (t < 0). */
+function shade(hex: string, t: number) {
+  const c = rgbOf(hex);
+  return hexOf(c.map((v) => (t >= 0 ? v + (255 - v) * t : v * (1 + t))));
+}
+/** Two colors mixed (t of b). */
+function mix(a: string, b: string, t: number) {
+  const x = rgbOf(a);
+  const y = rgbOf(b);
+  return hexOf(x.map((v, i) => v + (y[i] - v) * t));
+}
+
+/** A number from 0 to 1 for the i-th thing (the same each time). */
+const hash = (i: number) => {
+  let h = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+
+// ---------------------------------------------------------------- what is drawn, worked out once
+
+interface Prepared {
+  ground: { sea: Path2D; shores: P[][]; rivers: { line: P[]; width: number; banks: [P[], P[]] }[] };
+  fields: { outline: Path2D; furrows: Path2D; byCrop: Path2D[] };
+  trees: { crowns: Path2D; shadows: Path2D; lights: Path2D };
+  streets: { kind: string; width: number; path: Path2D }[];
+  squares: Path2D;
+  bridges: Path2D;
+  bridgeEdges: Path2D;
+  buildings: { plans: Path2D; byShade: Path2D[]; shaded: Path2D; ridges: Path2D; hatch: Path2D };
+  walls: { line: Path2D; towers: Path2D; gates: Path2D };
+  districts: { color: string; path: Path2D; label: MapText }[];
+  contours: { minor: Path2D; major: Path2D };
+}
+
+const prepared = new WeakMap<CityMap, Prepared>();
+
+const line = (path: Path2D, pts: readonly P[], close = false) => {
+  if (!pts.length) return;
+  path.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) path.lineTo(pts[i][0], pts[i][1]);
+  if (close) path.closePath();
+};
+
+/** Where line (p, direction u) crosses a convex polygon: the stretch inside it, or null. */
+function chordOf(poly: readonly P[], px: number, py: number, ux: number, uy: number): [P, P] | null {
+  let lo = -Infinity;
+  let hi = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    // Inward normal (corners clockwise on screen).
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const nx = -(b[1] - a[1]) / l;
+    const ny = (b[0] - a[0]) / l;
+    const den = nx * ux + ny * uy;
+    const num = nx * (px - a[0]) + ny * (py - a[1]);
+    if (Math.abs(den) < 1e-12) {
+      if (num < 0) return null;
+      continue;
+    }
+    const t = -num / den;
+    if (den > 0) lo = Math.max(lo, t);
+    else hi = Math.min(hi, t);
+  }
+  if (!(hi > lo)) return null;
+  return [
+    [px + ux * lo, py + uy * lo],
+    [px + ux * hi, py + uy * hi],
+  ];
+}
+
+/** A polygon's corners clockwise on screen. */
+const cw = (pts: P[]): P[] => {
+  let a = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += pts[j][0] * pts[i][1] - pts[i][0] * pts[j][1];
+  return a < 0 ? pts.slice().reverse() : pts;
+};
+
+function prepare(city: CityMap): Prepared {
+  const S = Math.max(city.width, city.height);
+  // ---- Water.
+  const sea = new Path2D();
+  const shores: P[][] = [];
+  for (const w of city.ground.water) {
+    line(sea, w.points, true);
+    // Its shore: the part of its outline on or near the map.
+    const near = w.points.filter((q) => q[0] > -S && q[1] > -S && q[0] < S * 2 && q[1] < S * 2);
+    shores.push(near.slice(0, Math.max(2, near.length - 2)));
+  }
+  const rivers = city.ground.rivers.map((r) => ({ line: r.points, width: r.width, banks: [offsetLine(r.points, -r.width / 2), offsetLine(r.points, r.width / 2)] as [P[], P[]] }));
+
+  // ---- Fields: outlines, furrows across each one, and (painterly) colors by crop.
+  const outline = new Path2D();
+  const furrows = new Path2D();
+  const byCrop = [new Path2D(), new Path2D(), new Path2D(), new Path2D(), new Path2D()];
+  city.fields.forEach((f, i) => {
+    const pts = cw(f.points);
+    line(outline, pts, true);
+    if (f.furrows === undefined) {
+      line(byCrop[4], pts, true);
+      return;
+    }
+    line(byCrop[Math.floor(hash(i) * 4)], pts, true);
+    const r = (f.furrows * Math.PI) / 180;
+    const ux = Math.sin(r);
+    const uy = -Math.cos(r);
+    const nx = -uy;
+    const ny = ux;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const q of pts) {
+      const t = q[0] * nx + q[1] * ny;
+      lo = Math.min(lo, t);
+      hi = Math.max(hi, t);
+    }
+    const gap = 3.2 + hash(i + 7) * 1.6;
+    for (let t = lo + gap / 2; t < hi; t += gap) {
+      const c = chordOf(pts, nx * t, ny * t, ux, uy);
+      if (!c) continue;
+      furrows.moveTo(c[0][0], c[0][1]);
+      furrows.lineTo(c[1][0], c[1][1]);
+    }
+  });
+
+  // ---- Trees.
+  const crowns = new Path2D();
+  const shadows = new Path2D();
+  const lights = new Path2D();
+  city.trees.forEach((t, i) => {
+    // A crown with a scalloped edge, turned its own way.
+    const bumps = 6 + Math.floor(hash(i * 3 + 1) * 3);
+    const turn = hash(i * 3 + 2) * Math.PI * 2;
+    const valley = (k: number): P => {
+      const a = turn + (k / bumps) * Math.PI * 2;
+      return [t.x + Math.cos(a) * t.r * 0.84, t.y + Math.sin(a) * t.r * 0.84];
+    };
+    const v0 = valley(0);
+    crowns.moveTo(v0[0], v0[1]);
+    for (let k = 0; k < bumps; k++) {
+      const a = turn + ((k + 0.5) / bumps) * Math.PI * 2;
+      const v = valley(k + 1);
+      crowns.quadraticCurveTo(t.x + Math.cos(a) * t.r * 1.2, t.y + Math.sin(a) * t.r * 1.2, v[0], v[1]);
+    }
+    crowns.closePath();
+    const o = t.r * 0.35;
+    shadows.moveTo(t.x + o + t.r, t.y + o);
+    shadows.arc(t.x + o, t.y + o, t.r, 0, Math.PI * 2);
+    const lr = t.r * 0.45;
+    lights.moveTo(t.x - t.r * 0.3 + lr, t.y - t.r * 0.3);
+    lights.arc(t.x - t.r * 0.3, t.y - t.r * 0.3, lr, 0, Math.PI * 2);
+  });
+
+  // ---- Streets, by kind and width; squares; bridges where they cross a river.
+  const byKind = new Map<string, { kind: string; width: number; path: Path2D }>();
+  const bridges = new Path2D();
+  const bridgeEdges = new Path2D();
+  for (const s of city.streets) {
+    const key = `${s.kind}:${s.width}`;
+    let b = byKind.get(key);
+    if (!b) byKind.set(key, (b = { kind: s.kind, width: s.width, path: new Path2D() }));
+    line(b.path, s.points);
+    if (s.kind === 'lane') continue;
+    for (const r of city.ground.rivers)
+      for (let i = 1; i < s.points.length; i++)
+        for (let j = 1; j < r.points.length; j++) {
+          const t = crossAt(s.points[i - 1], s.points[i], r.points[j - 1], r.points[j]);
+          if (t === null) continue;
+          const a = s.points[i - 1];
+          const z = s.points[i];
+          const l = Math.hypot(z[0] - a[0], z[1] - a[1]) || 1;
+          const ux = (z[0] - a[0]) / l;
+          const uy = (z[1] - a[1]) / l;
+          const cx = a[0] + (z[0] - a[0]) * t;
+          const cy = a[1] + (z[1] - a[1]) * t;
+          // Long enough to cross the river however it meets it.
+          const rx = r.points[j][0] - r.points[j - 1][0];
+          const ry = r.points[j][1] - r.points[j - 1][1];
+          const sin = Math.abs(ux * ry - uy * rx) / (Math.hypot(rx, ry) || 1);
+          const half = (r.width / 2) / Math.max(0.35, sin) + 3;
+          const w = s.width / 2 + 0.8;
+          const nx = -uy;
+          const ny = ux;
+          const corners: P[] = [
+            [cx - ux * half + nx * w, cy - uy * half + ny * w],
+            [cx + ux * half + nx * w, cy + uy * half + ny * w],
+            [cx + ux * half - nx * w, cy + uy * half - ny * w],
+            [cx - ux * half - nx * w, cy - uy * half - ny * w],
+          ];
+          line(bridges, corners, true);
+          line(bridgeEdges, [corners[0], corners[1]]);
+          line(bridgeEdges, [corners[3], corners[2]]);
+        }
+  }
+  const squares = new Path2D();
+  for (const q of city.squares) line(squares, q, true);
+
+  // ---- Buildings: plans, roofs (a ridge along each one's length, hips to its corners), the shaded side.
+  const plans = new Path2D();
+  const byShade = [new Path2D(), new Path2D(), new Path2D(), new Path2D(), new Path2D()];
+  const shaded = new Path2D();
+  const ridges = new Path2D();
+  const hatch = new Path2D();
+  city.buildings.forEach((b, i) => {
+    const pts = cw(b.points);
+    line(plans, pts, true);
+    line(byShade[Math.floor(hash(i) * 5)], pts, true);
+    if (b.roofless) return;
+    const { ux, uy } = sizeAcross(pts);
+    const vx = -uy;
+    const vy = ux;
+    let s0 = Infinity;
+    let s1 = -Infinity;
+    let t0 = Infinity;
+    let t1 = -Infinity;
+    for (const q of pts) {
+      const s = q[0] * ux + q[1] * uy;
+      const t = q[0] * vx + q[1] * vy;
+      s0 = Math.min(s0, s);
+      s1 = Math.max(s1, s);
+      t0 = Math.min(t0, t);
+      t1 = Math.max(t1, t);
+    }
+    const w = t1 - t0;
+    const tm = (t0 + t1) / 2;
+    const sm = (s0 + s1) / 2;
+    const ra = s1 - s0 > w ? s0 + w / 2 : sm;
+    const rb = s1 - s0 > w ? s1 - w / 2 : sm;
+    const at = (s: number, t: number): P => [ux * s + vx * t, uy * s + vy * t];
+    const r1 = at(ra, tm);
+    const r2 = at(rb, tm);
+    if (rb > ra) line(ridges, [r1, r2]);
+    for (const q of pts) {
+      const s = q[0] * ux + q[1] * uy;
+      line(ridges, [q, s < sm ? r1 : r2]);
+    }
+    // The side away from the light (it comes from the north-west).
+    const away = vx + vy > 0 ? 1 : -1;
+    const half = clipHalf({ pts, labels: pts.map(() => 0) }, vx * away, vy * away, tm * away, 0);
+    if (half.pts.length >= 3) {
+      line(shaded, half.pts, true);
+      // Hatching along the ridge on that side (atlas, zoomed in).
+      for (let t = tm + away * 0.9; away > 0 ? t < t1 : t > t0; t += away * 0.9) {
+        const c = chordOf(half.pts, vx * t, vy * t, ux, uy);
+        if (c) line(hatch, c);
+      }
+    }
+  });
+
+  // ---- Walls, with their gates left open; towers; the gates' own towers.
+  const wallLine = new Path2D();
+  const towers = new Path2D();
+  const gates = new Path2D();
+  for (const w of city.walls) {
+    const cuts = w.gates.map((g) => ({ x: g.x, y: g.y }));
+    let cur: P[] = [];
+    const flush = () => {
+      if (cur.length >= 2) line(wallLine, cur);
+      cur = [];
+    };
+    const open = 5.5;
+    for (let i = 1; i < w.points.length; i++) {
+      const a = w.points[i - 1];
+      const b = w.points[i];
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (!cur.length) cur.push(a);
+      // Gates along this stretch, in order.
+      const hits = cuts
+        .map((g) => {
+          const t = l ? ((g.x - a[0]) * (b[0] - a[0]) + (g.y - a[1]) * (b[1] - a[1])) / (l * l) : 0;
+          return { t, d: segDist(g.x, g.y, a[0], a[1], b[0], b[1]) };
+        })
+        .filter((h) => h.d < 3 && h.t >= -0.001 && h.t <= 1.001)
+        .sort((x, y) => x.t - y.t);
+      for (const h of hits) {
+        const t0 = Math.max(0, h.t - open / (l || 1));
+        const t1 = Math.min(1, h.t + open / (l || 1));
+        cur.push([a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0]);
+        flush();
+        const g: P = [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1];
+        cur.push(g);
+        for (const q of [[a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0], g] as P[]) {
+          gates.moveTo(q[0] + 2.8, q[1]);
+          gates.arc(q[0], q[1], 2.8, 0, Math.PI * 2);
+        }
+      }
+      cur.push(b);
+    }
+    flush();
+    for (const t of w.towers) {
+      towers.moveTo(t[0] + 4.2, t[1]);
+      towers.arc(t[0], t[1], 4.2, 0, Math.PI * 2);
+    }
+  }
+
+  // ---- Districts: their washes, and their names where each has the most room.
+  const districts = city.districts.map((d) => {
+    const path = new Path2D();
+    for (const a of d.areas) line(path, a, true);
+    const biggest = d.areas.reduce((m, a) => (areaOf(a) > areaOf(m) ? a : m), d.areas[0] ?? []);
+    let best: P = biggest[0] ?? [0, 0];
+    let bestD = -1;
+    if (biggest.length >= 3) {
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      for (const [x, y] of biggest) {
+        x0 = Math.min(x0, x);
+        y0 = Math.min(y0, y);
+        x1 = Math.max(x1, x);
+        y1 = Math.max(y1, y);
+      }
+      for (let j = 1; j < 24; j++)
+        for (let i = 1; i < 24; i++) {
+          const x = x0 + ((x1 - x0) * i) / 24;
+          const y = y0 + ((y1 - y0) * j) / 24;
+          if (!d.areas.some((a) => inside(a, x, y))) continue;
+          let m = Infinity;
+          for (const a of d.areas) for (let k = 0; k < a.length; k++) m = Math.min(m, segDist(x, y, a[k][0], a[k][1], a[(k + 1) % a.length][0], a[(k + 1) % a.length][1]));
+          // Wide rather than tall: names are written across.
+          if (m > bestD) {
+            bestD = m;
+            best = [x, y];
+          }
+        }
+    }
+    const area = d.areas.reduce((s, a) => s + areaOf(a), 0);
+    const label: MapText = { id: d.id, kind: 'region', text: d.name, x: best[0], y: best[1], scale: Math.max(0.45, Math.min(1, Math.sqrt(area) / (S * 0.35))) };
+    return { color: d.color, path, label };
+  });
+
+  // ---- Contours, from the ground's heights made smoother.
+  const minor = new Path2D();
+  const major = new Path2D();
+  {
+    const { cols, rows, values } = city.ground.elevation;
+    const up = 4;
+    const C2 = (cols - 1) * up + 1;
+    const R2 = (rows - 1) * up + 1;
+    const fine = new Float32Array(C2 * R2);
+    for (let j = 0; j < R2; j++)
+      for (let i = 0; i < C2; i++) {
+        const fx = i / up;
+        const fy = j / up;
+        const x0 = Math.min(cols - 2, Math.floor(fx));
+        const y0 = Math.min(rows - 2, Math.floor(fy));
+        const tx = fx - x0;
+        const ty = fy - y0;
+        const v = (a: number, b: number) => values[b * cols + a];
+        const top = v(x0, y0) + (v(x0 + 1, y0) - v(x0, y0)) * tx;
+        const bot = v(x0, y0 + 1) + (v(x0 + 1, y0 + 1) - v(x0, y0 + 1)) * tx;
+        fine[j * C2 + i] = top + (bot - top) * ty;
+      }
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const v of values) {
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+    const range = hi - lo;
+    const step = [1, 2, 5, 10, 20, 50, 100].find((s) => range / s <= 16) ?? 100;
+    const dx = city.width / (C2 - 1);
+    const dy = city.height / (R2 - 1);
+    if (range > 0)
+      for (let level = Math.ceil(Math.max(lo, 0.001) / step) * step; level < hi; level += step) {
+        const path = Math.round(level / step) % 5 === 0 ? major : minor;
+        for (let j = 0; j < R2 - 1; j++)
+          for (let i = 0; i < C2 - 1; i++) {
+            const a = fine[j * C2 + i];
+            const b = fine[j * C2 + i + 1];
+            const c = fine[(j + 1) * C2 + i + 1];
+            const d = fine[(j + 1) * C2 + i];
+            const pts: P[] = [];
+            const edge = (v0: number, v1: number, x0: number, y0: number, x1: number, y1: number) => {
+              if (v0 < level !== v1 < level) {
+                const t = (level - v0) / (v1 - v0);
+                pts.push([(x0 + (x1 - x0) * t) * dx, (y0 + (y1 - y0) * t) * dy]);
+              }
+            };
+            edge(a, b, i, j, i + 1, j);
+            edge(b, c, i + 1, j, i + 1, j + 1);
+            edge(c, d, i + 1, j + 1, i, j + 1);
+            edge(d, a, i, j + 1, i, j);
+            for (let k = 0; k + 1 < pts.length; k += 2) line(path, [pts[k], pts[k + 1]]);
+          }
+      }
+  }
+
+  return {
+    ground: { sea, shores, rivers },
+    fields: { outline, furrows, byCrop },
+    trees: { crowns, shadows, lights },
+    streets: [...byKind.values()].sort((a, b) => (a.kind === 'road' ? 1 : 0) - (b.kind === 'road' ? 1 : 0)),
+    squares,
+    bridges,
+    bridgeEdges,
+    buildings: { plans, byShade, shaded, ridges, hatch },
+    walls: { line: wallLine, towers, gates },
+    districts,
+    contours: { minor, major },
+  };
+}
+
+// ---------------------------------------------------------------- paper
+
+const tinted = new Map<string, HTMLCanvasElement>();
+/** The parchment with a tone multiplied over it (the atlas's land or sea). */
+function tintedPaper(tone: string) {
+  let c = tinted.get(tone);
+  if (!c) {
+    const paper = paperTexture();
+    c = document.createElement('canvas');
+    c.width = paper.width;
+    c.height = paper.height;
+    const x = c.getContext('2d')!;
+    x.drawImage(paper, 0, 0);
+    x.globalCompositeOperation = 'multiply';
+    x.fillStyle = tone;
+    x.fillRect(0, 0, c.width, c.height);
+    tinted.set(tone, c);
+  }
+  return c;
+}
+
+function pattern(ctx: CanvasRenderingContext2D, tone: string | null, tileMeters: number) {
+  const p = ctx.createPattern(tone ? tintedPaper(tone) : paperTexture(), 'repeat');
+  p?.setTransform(new DOMMatrix().scaleSelf(tileMeters / PAPER_TILE_PIXELS));
+  return p;
+}
+
+// ---------------------------------------------------------------- drawing
+
+/** Draws a city map on ctx (its canvas `width` by `height` device pixels). */
+export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: CityView, dpr: number, opts: CityDrawOptions) {
+  let pr = prepared.get(city);
+  if (!pr) prepared.set(city, (pr = prepare(city)));
+  const { width: W, height: H } = ctx.canvas;
+  const s = view.scale * dpr;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
+  /** A line width in meters, at least `px` device pixels. */
+  const lw = (m: number, px: number) => Math.max(m, px / s);
+  const S = Math.max(city.width, city.height);
+  const tile = Math.max(120, S / 2.5);
+  const atlas = opts.look === 'atlas';
+  const groundColor = city.ground.color;
+
+  ctx.save();
+  const rect = new Path2D();
+  rect.rect(0, 0, city.width, city.height);
+  ctx.clip(rect);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Ground.
+  if (atlas) {
+    ctx.fillStyle = pattern(ctx, ATLAS.land, tile) ?? ATLAS.land;
+    ctx.fillRect(0, 0, city.width, city.height);
+  } else {
+    ctx.fillStyle = groundColor;
+    ctx.fillRect(0, 0, city.width, city.height);
+    ctx.globalAlpha = PAINTERLY.paper;
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = pattern(ctx, null, tile) ?? '#efe3c4';
+    ctx.fillRect(0, 0, city.width, city.height);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // Fields.
+  if (atlas) {
+    ctx.strokeStyle = ATLAS.ink;
+    ctx.globalAlpha = 0.22;
+    ctx.lineWidth = lw(0.25, 0.5);
+    if (s > 0.25) ctx.stroke(pr.fields.furrows);
+    ctx.globalAlpha = 0.5;
+    ctx.lineWidth = lw(0.45, 0.7);
+    ctx.stroke(pr.fields.outline);
+    ctx.globalAlpha = 1;
+  } else {
+    const crops = [mix(groundColor, '#d9c27a', 0.55), mix(groundColor, '#9fb35e', 0.45), mix(groundColor, '#b8996a', 0.5), mix(groundColor, '#c7b36a', 0.35), shade(groundColor, 0.12)];
+    pr.fields.byCrop.forEach((p, i) => {
+      ctx.fillStyle = crops[i];
+      ctx.fill(p);
+    });
+    ctx.strokeStyle = 'rgba(70, 58, 30, 0.22)';
+    ctx.lineWidth = lw(0.35, 0.5);
+    if (s > 0.25) ctx.stroke(pr.fields.furrows);
+    ctx.strokeStyle = 'rgba(60, 74, 40, 0.45)';
+    ctx.lineWidth = lw(0.8, 0.8);
+    ctx.stroke(pr.fields.outline);
+  }
+
+  // Districts' washes.
+  if (opts.districts)
+    for (const d of pr.districts) {
+      ctx.fillStyle = d.color;
+      ctx.globalAlpha = atlas ? 0.2 : 0.22;
+      if (atlas) ctx.globalCompositeOperation = 'multiply';
+      ctx.fill(d.path, 'evenodd');
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.75;
+      ctx.strokeStyle = d.color;
+      ctx.lineWidth = lw(1.2, 1.5);
+      ctx.stroke(d.path);
+      ctx.globalAlpha = 1;
+    }
+
+  // Contours (the elevation switch).
+  if (opts.elevation) {
+    ctx.strokeStyle = atlas ? ATLAS.ink : '#6b4f2a';
+    ctx.globalAlpha = 0.4;
+    ctx.lineWidth = lw(0.3, 0.7);
+    ctx.stroke(pr.contours.minor);
+    ctx.globalAlpha = 0.6;
+    ctx.lineWidth = lw(0.6, 1.2);
+    ctx.stroke(pr.contours.major);
+    ctx.globalAlpha = 1;
+  }
+
+  // Rivers, then the sea and lakes over them.
+  const water = atlas ? (pattern(ctx, ATLAS.sea, tile) ?? ATLAS.sea) : PAINTERLY.sea;
+  for (const r of pr.ground.rivers) {
+    const p = new Path2D();
+    line(p, r.line);
+    ctx.strokeStyle = water;
+    ctx.lineWidth = r.width;
+    ctx.stroke(p);
+    ctx.strokeStyle = atlas ? ATLAS.ink : PAINTERLY.riverBank;
+    ctx.lineWidth = lw(0.6, 1);
+    for (const bank of r.banks) {
+      const q = new Path2D();
+      line(q, bank);
+      ctx.stroke(q);
+    }
+  }
+  if (city.ground.water.length) {
+    ctx.save();
+    ctx.clip(pr.ground.sea);
+    ctx.fillStyle = water;
+    ctx.fillRect(0, 0, city.width, city.height);
+    // The coast: ripples out from it (atlas), lighter shallows (painterly).
+    for (const shore of pr.ground.shores) {
+      const p = new Path2D();
+      line(p, shore);
+      if (atlas) {
+        ctx.strokeStyle = ATLAS.ink;
+        const k = S / 600;
+        for (const [d, a] of [
+          [5, 0.42],
+          [12, 0.28],
+          [22, 0.16],
+        ] as const) {
+          ctx.globalAlpha = a;
+          ctx.lineWidth = d * 2 * k + lw(0.3, 0.6);
+          ctx.stroke(p);
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = water;
+          ctx.lineWidth = d * 2 * k - lw(0.3, 0.6);
+          ctx.stroke(p);
+          ctx.strokeStyle = ATLAS.ink;
+        }
+      } else {
+        ctx.strokeStyle = PAINTERLY.shallows;
+        ctx.lineWidth = S / 40;
+        ctx.filter = `blur(${Math.max(1, (S / 160) * s)}px)`;
+        ctx.stroke(p);
+        ctx.filter = 'none';
+      }
+    }
+    ctx.restore();
+    ctx.strokeStyle = atlas ? ATLAS.ink : PAINTERLY.coast;
+    ctx.lineWidth = lw(0.8, 1.2);
+    for (const shore of pr.ground.shores) {
+      const p = new Path2D();
+      line(p, shore);
+      ctx.stroke(p);
+    }
+  }
+
+  // Squares, streets and roads, bridges.
+  if (!atlas) {
+    ctx.fillStyle = CITY_PAINTERLY.square;
+    ctx.fill(pr.squares);
+  }
+  ctx.lineCap = 'butt';
+  for (const st of pr.streets) {
+    ctx.strokeStyle = atlas ? ATLAS.ink : 'rgba(90, 70, 40, 0.5)';
+    ctx.globalAlpha = atlas ? (st.kind === 'road' ? 0.45 : 0.25) : 1;
+    ctx.lineWidth = st.width + lw(0.4, 1);
+    ctx.stroke(st.path);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = atlas ? CITY_ATLAS.street : st.kind === 'road' ? CITY_PAINTERLY.road : CITY_PAINTERLY.street;
+    ctx.lineWidth = st.width;
+    ctx.stroke(st.path);
+  }
+  ctx.lineCap = 'round';
+  ctx.fillStyle = atlas ? CITY_ATLAS.roof : PAINTERLY.bridge;
+  ctx.fill(pr.bridges);
+  ctx.strokeStyle = atlas ? ATLAS.ink : PAINTERLY.roadInk;
+  ctx.lineWidth = lw(0.6, 1);
+  ctx.stroke(pr.bridgeEdges);
+
+  // Shadows of trees and buildings, toward the south-east.
+  const sh = 1.2;
+  ctx.save();
+  ctx.translate(sh, sh);
+  ctx.fillStyle = atlas ? 'rgba(59, 47, 34, 0.18)' : 'rgba(20, 30, 10, 0.22)';
+  ctx.fill(pr.buildings.plans);
+  ctx.restore();
+  ctx.fillStyle = atlas ? 'rgba(59, 47, 34, 0.16)' : 'rgba(20, 40, 10, 0.25)';
+  ctx.fill(pr.trees.shadows);
+
+  // Trees: their crowns as one mass (only its outer edge inked), with a lighter top.
+  ctx.strokeStyle = atlas ? ATLAS.ink : '#24361c';
+  ctx.lineWidth = 2 * lw(0.3, 0.7);
+  ctx.stroke(pr.trees.crowns);
+  const leaf = atlas ? CITY_ATLAS.crown : mix(shade(groundColor, -0.35), '#3f6b33', 0.5);
+  ctx.fillStyle = leaf;
+  ctx.fill(pr.trees.crowns);
+  if (!atlas) {
+    ctx.fillStyle = shade(leaf, 0.18);
+    ctx.fill(pr.trees.lights);
+  }
+
+  // Buildings: roofs, their shaded side, ridges and hips, outlines.
+  if (atlas) {
+    ctx.fillStyle = CITY_ATLAS.roof;
+    ctx.fill(pr.buildings.plans);
+    if (s > 3) {
+      ctx.strokeStyle = ATLAS.ink;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = lw(0.12, 0.45);
+      ctx.stroke(pr.buildings.hatch);
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.fillStyle = 'rgba(59, 47, 34, 0.2)';
+      ctx.fill(pr.buildings.shaded);
+    }
+  } else {
+    const roofs = [-0.16, -0.08, 0, 0.07, 0.14].map((t) => shade(city.roof, t));
+    pr.buildings.byShade.forEach((p, i) => {
+      ctx.fillStyle = roofs[i];
+      ctx.fill(p);
+    });
+    ctx.fillStyle = 'rgba(30, 15, 5, 0.22)';
+    ctx.fill(pr.buildings.shaded);
+  }
+  if (s > 0.9) {
+    ctx.strokeStyle = atlas ? ATLAS.ink : CITY_PAINTERLY.ink;
+    ctx.globalAlpha = atlas ? 0.7 : 0.45;
+    ctx.lineWidth = lw(0.15, 0.5);
+    ctx.stroke(pr.buildings.ridges);
+    ctx.globalAlpha = 1;
+  }
+  ctx.strokeStyle = atlas ? ATLAS.ink : CITY_PAINTERLY.ink;
+  ctx.globalAlpha = atlas ? 1 : 0.75;
+  ctx.lineWidth = lw(0.3, 0.6);
+  ctx.stroke(pr.buildings.plans);
+  ctx.globalAlpha = 1;
+
+  // Walls and towers.
+  ctx.lineCap = 'butt';
+  ctx.strokeStyle = atlas ? ATLAS.ink : CITY_PAINTERLY.wallInk;
+  ctx.lineWidth = 3.5 + lw(0.6, 1.2);
+  ctx.stroke(pr.walls.line);
+  ctx.strokeStyle = atlas ? CITY_ATLAS.wall : CITY_PAINTERLY.wall;
+  ctx.lineWidth = 3.5 - lw(0.6, 1.2);
+  ctx.stroke(pr.walls.line);
+  ctx.lineCap = 'round';
+  for (const p of [pr.walls.towers, pr.walls.gates]) {
+    ctx.fillStyle = atlas ? CITY_ATLAS.wall : CITY_PAINTERLY.wall;
+    ctx.fill(p);
+    ctx.strokeStyle = atlas ? ATLAS.ink : CITY_PAINTERLY.wallInk;
+    ctx.lineWidth = lw(0.6, 1.2);
+    ctx.stroke(p);
+  }
+
+  // District names, and the map's text.
+  const textColors = atlas ? { ink: '#2a241c', edge: 'rgba(240, 228, 200, 0.6)' } : { ink: '#2e2618', edge: 'rgba(250, 240, 215, 0.7)' };
+  const spacing = S / 70;
+  if (opts.districts && pr.districts.length) drawTexts(ctx, pr.districts.map((d) => d.label), spacing, textColors, s);
+  if (city.texts.length) drawTexts(ctx, city.texts, spacing, textColors, s);
+  ctx.restore();
+
+  // Frame: 2 pixels on screen.
+  ctx.strokeStyle = atlas ? ATLAS.ink : PAINTERLY.frameColor;
+  ctx.lineWidth = (2 * dpr) / s;
+  ctx.strokeRect(0, 0, city.width, city.height);
+}

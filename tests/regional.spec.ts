@@ -82,7 +82,7 @@ test('worlds from before format 14 get no regional maps; stored regional maps ar
       kept: kept.ok ? kept.data.regionalMaps.map((r) => ({ id: r.id, name: r.name, from: r.from, landBlob: r.map.landBlob, rivers: r.map.rivers })) : kept.reason,
     };
   });
-  expect(out.current).toBe(14);
+  expect(out.current).toBeGreaterThanOrEqual(14);
   expect(out.old).toEqual([]);
   expect(out.kept).toEqual([{ id: 'r1', name: 'The north', from: { x: 10, y: 20, width: 100, height: 75 }, landBlob: 'l2', rivers: [] }]);
 });
@@ -398,7 +398,8 @@ test('a regional map’s items are stored apart from the world’s record, and o
         const v = b ? JSON.parse(await b.data.text()) : null;
         out.push({ name: r.name, inRecord: fields.filter((f) => f in r.map), itemsBlob: r.itemsBlob, landBlob: r.map.landBlob, blob: v });
       }
-      return { worldIcons: Array.isArray(doc.map.icons), regional: out };
+      const F = await import('/src/lib/world/format.ts');
+      return { worldIcons: Array.isArray(doc.map.icons), regional: out, current: F.FORMAT_VERSION };
     },
     { id: world.id, fields },
   );
@@ -406,7 +407,7 @@ test('a regional map’s items are stored apart from the world’s record, and o
   for (const [i, r] of stored.regional.entries()) {
     expect(r.inRecord).toEqual([]);
     expect(r.itemsBlob).toBe(`${r.landBlob}-items`);
-    expect(r.blob.version).toBe(14);
+    expect(r.blob.version).toBe(stored.current);
     expect({ name: r.name, ...Object.fromEntries(fields.map((f) => [f, r.blob[f]])) }).toEqual(items[i]);
   }
 

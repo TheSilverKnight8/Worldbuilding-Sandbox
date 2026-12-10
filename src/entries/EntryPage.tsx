@@ -10,6 +10,7 @@ import { FieldEditor } from './fields';
 import { FreeWrite } from './FreeWrite';
 import { Gallery, useImageUrl } from './Gallery';
 import { OnTheMap, PlaceFacts, RegionFacts } from './OnTheMap';
+import { CityMapSection } from './CityMapSection';
 import { Relations } from './Relations';
 import { EventsSection } from './EventsSection';
 import { LanguageNames, NameFit } from './NameTools';
@@ -81,6 +82,8 @@ export function EntryPage({ entry, doc, look }: { entry: WorldRecord; doc: World
         )}
 
         <OnTheMap entry={entry} doc={doc} />
+
+        <CityMapSection entry={entry} doc={doc} />
 
         <Relations entry={entry} doc={doc} />
 
