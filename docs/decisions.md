@@ -852,7 +852,7 @@ Regional maps were first made again on finer polygons, with the world's mountain
 
 ## City maps, part 1: making and showing (format 15)
 
-Built from Caleb's answers below ("the shape works, go ahead"). Parts still to come: 2, landmarks (pictured, linkable) and ruins drawn ruined; 3, editing by hand; 4, size testing. A settlement of the ruins kind is laid out like a town for now.
+Built from Caleb's answers below ("the shape works, go ahead"). Parts still to come: 2, landmarks (pictured, linkable) and ruins drawn ruined; 3, editing by hand; 4, size testing. A settlement of the ruins kind was laid out like a town (drawn ruined since part 2).
 
 | Item | Choice |
 | --- | --- |
@@ -868,7 +868,7 @@ Built from Caleb's answers below ("the shape works, go ahead"). Parts still to c
 | Looks | Atlas: ink on the parchment, buildings hatched on one side when zoomed in, trees as scalloped crowns. Painterly: the ground in the biome's color, roofs in the settlement's color, the water blue. The same zoom limit and the same fonts as the map. |
 | Measured (headless Chrome, here) | Laying out: a town of 2,500 about 40 ms (about 690 buildings), a walled city of 15,000 about 120 ms (about 4,800 buildings), a port of 5,000 about 1,300 buildings, a village 131, a castle 392, a farm 4. The first drawing 70 to 340 ms, later ones a few ms. |
 
-## City maps, part 2: landmarks and ruins (asked after part 1; not built yet)
+## City maps, part 2: landmarks and ruins
 
 At part 1's checkpoint Caleb liked the look ("I like how that looks for now"), but expected things "a lot bigger": "like the default SimCity view but top down". SimCity's own default zoom could not be found in a source, so the same town was shown to him at four zooms; he picked the third ("about right"): about 330 m across a window 1,600 pixels wide. So a city map, and the maker's preview, now open at 5 screen pixels to the meter (`OPEN_SCALE` in `src/city/CityCanvas.tsx`; a map too small for that opens fitted) on the map's middle, which is the town's; **Fit** shows the whole map, and the closest zoom is still 12 pixels to the meter. In the maker, laying out again keeps the view, and a new size fits the map so the change is seen. District names grow with the map until their spacing is 16 pixels on screen (the largest letters about 24 pixels tall), then stay that size: sized to the whole map, they filled the window close in. His answers for part 2:
 
@@ -876,6 +876,16 @@ At part 1's checkpoint Caleb liked the look ("I like how that looks for now"), b
 | --- | --- |
 | Landmarks the app places by itself when it lays out a town (drawn as pictures seen from the south, linkable to landmark entries) | All four offered: temples (one by the market in towns, more in cities, a shrine in villages); castles (the keep inside a castle's walls, a castle on the highest ground of cities and walled cities); a lighthouse at a port's harbour; towers and monuments (a monument in the main square, a tower or two in larger towns). Anything else is placed by hand, once editing comes (part 3). |
 | A landmark linked to an entry of another Kind (a Tower entry linked to a temple) | The picture follows the entry, where that kind has a town picture (Castle, Fortress, Temple, Shrine, Tower, Monument, Lighthouse, Tomb); other kinds keep the picture. The link is made from the city map, to a landmark entry the world has or a new one made there. |
+
+Built from those answers (the builder's choices; format 15 was not yet released, so nothing was raised):
+
+| Item | Choice |
+| --- | --- |
+| Pictures | Drawn in code (`src/lib/city/art.ts`) in the map icons' ink, seen from the south and never turned, the far sides going back up and to the right; each the same every time (seeded by the landmark's ID), drawn in meters straight onto the map, so it is sharp at every zoom. Eight: castle (a keep with battlements and four turrets), fortress (a low walled fort), temple (a nave with a west tower and spire, and a spire over the crossing when large), shrine (a small gabled chapel with a bell-cote), tower, monument (an obelisk on a stepped base), lighthouse (a lit lantern in the painterly look), tomb. Each stands on its footprint (`x`, `y`, `size` in `CityLandmark`), with a soft shadow; the plan buildings and trees under it are taken away when the town is laid out. Pictures further down the page are drawn over those behind them. |
+| Where the app puts them (`generateCity`) | A castle: in a castle's walls; in cities and walled cities on the highest patch of the town not beside the square or the town's edge, with its own ring wall and a **Castle** district. A monument in the middle of the main square (towns, cities, walled cities, ports, ruins). A temple in the largest patch beside the square, toward it (38 to 44 m in cities, 26 to 32 m otherwise); cities have one more for every 6,000 people (2 to 4 in all), spread through the town. A tower in towns of 5,000 people, two from 12,000. A shrine on a village's green. A port's lighthouse on the shore of the town nearest its middle, 7 m in from the water, when the sea or a lake was brought to it. Farms have none. |
+| Linking | Clicking a landmark on a city map picks it (Escape or **Close** lets it go); the readout names the one under the pointer. A panel then links it to a landmark entry the world has, makes a new one (its Kind from the picture: a temple makes a Temple), or takes the link off (`linkLandmark`, `newLandmarkEntry` in `src/lib/store.ts`). The picture is worked out from the linked entry's Kind each time it is drawn (`pictureOf` in `src/lib/city/landmarks.ts`), never stored. A landmark entry's page has an **On city maps** part listing its landmarks ("Temple on the city map of Harrowgate") with **Show it**, which opens that city map with the landmark picked and in view. Deleting the entry takes the link off; the landmark stays. |
+| Ruins | Laid out as a town, then: three buildings in ten gone, with a tree where some of them stood; of the rest, most roofless (drawn as walls broken at random, the corners lasting longest, sometimes most of a side down, rubble by the gaps, grass and bushes inside), and a few still roofed (greyer roofs in the painterly look). Grass and bushes over the streets and the square, trees in the yards and the streets; the fields all left to meadow, no farmsteads, and twice the woods, nearer the town. Its landmarks are drawn broken off at a ragged line, with rubble and bushes. A missing building is left off the map: the agreed shape marks only whether a building is roofless. Ruins have no town wall, as they are laid out as a town. |
+| Measured (headless Chrome, here) | Laying out with landmarks: a town of 2,500 about 40 ms, a walled city of 15,000 about 140 ms, ruins of 2,500 about 40 ms. A drawing after the first, landmarks and ruins included, a few ms. |
 
 ## City maps (asked after the regional maps)
 

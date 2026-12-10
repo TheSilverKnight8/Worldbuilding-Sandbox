@@ -250,3 +250,130 @@ test('deleting a settlement deletes its city map, and says so first', async ({ p
   );
   expect(after).toEqual({ cities: 0, shown: null, blob: false });
 });
+
+test('the app places landmarks by the settlement’s kind, clear of the plans, and lays ruins out ruined', async ({ page }) => {
+  await home(page);
+  const out = await page.evaluate(async () => {
+    const gen = await import('/src/lib/city/generate.ts');
+    const ren = await import('/src/lib/city/render.ts');
+    const geo = await import('/src/lib/city/geometry.ts');
+    const cases = [
+      { kind: 'town', pop: 2500, water: [] },
+      { kind: 'city', pop: 12000, water: [] },
+      { kind: 'walled-city', pop: 15000, water: [] },
+      { kind: 'village', pop: 250, water: [] },
+      { kind: 'castle', pop: 600, water: [] },
+      { kind: 'farm', pop: 15, water: [] },
+      { kind: 'port', pop: 5000, water: [{ kind: 'sea', side: 180 }] },
+      { kind: 'ruins', pop: 2500, water: [] },
+    ] as const;
+    const result: Record<string, unknown> = {};
+    for (const c of cases) {
+      const place = { x: 0, y: 0, cell: 0, kind: c.kind, population: c.pop, populationGiven: true, water: [], roads: [0, 200], height: 40, rise: { toward: 30, meters: 150 }, hilly: true, groundColor: '#a9c070', roofColor: '#a8553c', metersPerUnit: 4000, spacingMeters: 27000, plants: 'deciduous' };
+      const layout = gen.generateCity({ place: place as never, water: c.water as never, size: gen.defaultSize(c.kind, c.pop), seed: 7 });
+      const kinds = layout.landmarks.map((l) => l.kind).sort();
+      // No plan building stands where a landmark is.
+      const covered = layout.landmarks.filter((l) => layout.buildings.some((b) => geo.inside(b.points, l.x, l.y))).length;
+      const roofless = layout.buildings.filter((b) => b.roofless).length;
+      result[c.kind] = { kinds, covered, roofless: roofless / Math.max(1, layout.buildings.length), furrows: layout.fields.filter((f) => f.furrows !== undefined).length };
+      if (c.kind === 'ruins') {
+        // Drawn in both looks without errors.
+        const canvas = document.createElement('canvas');
+        canvas.width = 400;
+        canvas.height = 400;
+        const city = { ...layout, id: 'x', settlement: 'y', createdAt: '' };
+        for (const look of ['atlas', 'painterly'] as const) ren.drawCity(canvas.getContext('2d')!, city, { x: -400, y: -400, scale: 4 }, 1, { look, districts: true, elevation: true });
+      }
+    }
+    return result;
+  });
+  type Case = { kinds: string[]; covered: number; roofless: number; furrows: number };
+  const r = out as Record<string, Case>;
+  for (const c of Object.values(r)) expect(c.covered).toBe(0);
+  // Towns: a monument in the square, a temple by the market.
+  expect(r.town.kinds).toEqual(['monument', 'temple']);
+  // Cities: a castle on high ground, more temples, a tower or two.
+  for (const k of ['city', 'walled-city']) {
+    expect(r[k].kinds.filter((x) => x === 'castle')).toHaveLength(1);
+    expect(r[k].kinds.filter((x) => x === 'temple').length).toBeGreaterThanOrEqual(2);
+    expect(r[k].kinds).toContain('monument');
+    expect(r[k].kinds.filter((x) => x === 'tower').length).toBeGreaterThanOrEqual(1);
+  }
+  expect(r.village.kinds).toEqual(['shrine']);
+  expect(r.castle.kinds).toEqual(['castle']);
+  expect(r.farm.kinds).toEqual([]);
+  expect(r.port.kinds).toContain('lighthouse');
+  // Ruins: laid out as a town, most of what stands roofless, the fields left to meadow.
+  expect(r.ruins.kinds).toEqual(['monument', 'temple']);
+  expect(r.ruins.roofless).toBeGreaterThan(0.6);
+  expect(r.ruins.roofless).toBeLessThan(0.98);
+  expect(r.ruins.furrows).toBe(0);
+  expect(r.town.roofless).toBe(0);
+  expect(r.town.furrows).toBeGreaterThan(0);
+});
+
+test('a landmark on a city map is linked to a landmark entry, its picture follows the entry, and the entry’s page shows it', async ({ page }) => {
+  const errors = collectErrors(page);
+  const id = await newWorld(page);
+  await generateMap(page);
+  const settlement = await placeSettlement(page, 'Harrowgate');
+  await saved(page);
+  await page.goto(`/world/${id}/entries/${settlement}`);
+  await page.getByRole('button', { name: 'Make a city map' }).click();
+  await page.getByRole('button', { name: 'Keep this map' }).click();
+  await expect(page.getByTestId('city-note')).toBeVisible();
+  const city = (await openWorld(page)).cityMaps[0];
+  const temple = city.landmarks.find((l) => l.kind === 'temple')!;
+  expect(temple.entry).toBeUndefined();
+  const landmark = async () => (await openWorld(page)).cityMaps[0].landmarks.find((l) => l.id === temple.id)!;
+
+  // Clicked on the map: the panel. The readout names it under the pointer.
+  const at = await page.evaluate(([x, y]) => {
+    const v = (window as unknown as Record<string, () => { x: number; y: number; scale: number; left: number; top: number }>).__wbCityView();
+    return { x: v.left + v.x + x * v.scale, y: v.top + v.y + y * v.scale };
+  }, [temple.x, temple.y - temple.size * 0.3]);
+  await page.mouse.move(at.x, at.y);
+  await expect(page.getByTestId('city-readout')).toContainText('Temple');
+  await page.mouse.click(at.x, at.y);
+  const panel = page.getByTestId('city-landmark');
+  await expect(panel).toContainText('A temple on the city map.');
+
+  // A new entry made from it: a landmark entry of its kind, linked.
+  await panel.getByLabel('New landmark entry’s name').fill('The Old Minster');
+  await panel.getByRole('button', { name: 'Make' }).click();
+  await expect(panel).toContainText('Linked to The Old Minster');
+  const world = await openWorld(page);
+  const entry = Object.values(world.records).find((r) => r.name === 'The Old Minster')!;
+  expect(entry.kind).toBe('landmark');
+  expect(entry.fields.kind).toBe('Temple');
+  expect((await landmark()).entry).toBe(entry.id);
+
+  // Unlinked, then linked again to the entry the world has.
+  await panel.getByRole('button', { name: 'Unlink' }).click();
+  await expect(panel.getByLabel('Landmark entry', { exact: true })).toBeVisible();
+  expect((await landmark()).entry).toBeUndefined();
+  await panel.getByLabel('Landmark entry', { exact: true }).selectOption({ label: 'The Old Minster (Temple)' });
+  await panel.getByRole('button', { name: 'Link', exact: true }).click();
+  await expect(panel).toContainText('Linked to The Old Minster');
+  expect((await landmark()).entry).toBe(entry.id);
+
+  // The entry's Kind changed to Tower: the picture follows.
+  await page.evaluate((e) => (window as unknown as Win).__wb.updateEntry(e, { fields: { kind: 'Tower' } }), entry.id);
+  await expect(panel).toContainText('A tower on the city map.');
+
+  // The entry's page lists it; Show it comes back to it, picked.
+  await panel.getByRole('link', { name: 'The Old Minster' }).click();
+  await expect(page.getByRole('region', { name: 'On city maps' })).toContainText('Tower on the city map of Harrowgate');
+  await page.getByRole('button', { name: 'Show it' }).click();
+  await expect(page.getByTestId('city-landmark')).toContainText('The Old Minster');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('city-landmark')).toHaveCount(0);
+
+  // Deleting the entry takes the link off; the landmark stays.
+  await page.evaluate((e) => (window as unknown as Win).__wb.deleteEntry(e), entry.id);
+  await saved(page);
+  const after = await landmark();
+  expect(after.entry).toBeUndefined();
+  expect(after.kind).toBe('temple');
+  expect(errors).toEqual([]);
+});

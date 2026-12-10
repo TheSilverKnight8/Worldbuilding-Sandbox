@@ -9,6 +9,8 @@ import type { CityMap } from '../lib/world/types';
 
 export interface CityCanvasHandle {
   fit(): void;
+  /** Centers the view on a point (meters), at least as close as the view opens. */
+  focus(x: number, y: number): void;
 }
 
 /** How much of the window the map fills when fitted, and the closest zoom (screen pixels per meter). */
@@ -25,12 +27,18 @@ export function CityCanvas({
   city,
   options,
   onHover,
+  onPick,
+  pointer,
   handle,
 }: {
   city: CityMap;
   options: CityDrawOptions;
   /** The point under the cursor, in meters, or null off the map. */
   onHover?: (p: { x: number; y: number } | null) => void;
+  /** A click on the map (not a drag), in meters. */
+  onPick?: (p: { x: number; y: number }) => void;
+  /** Something that can be clicked is under the cursor. */
+  pointer?: boolean;
   handle?: Ref<CityCanvasHandle>;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -39,7 +47,7 @@ export function CityCanvas({
   const viewRef = useRef(view);
   viewRef.current = view;
   const [fonts, setFonts] = useState(false);
-  const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
+  const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -75,7 +83,18 @@ export function CityCanvas({
     if (!el) return;
     setView(clampView({ scale: fitScale(el.clientWidth, el.clientHeight), x: 0, y: 0 }));
   }, [clampView, fitScale]);
-  useImperativeHandle(handle, () => ({ fit }), [fit]);
+  const focus = useCallback(
+    (x: number, y: number) => {
+      const el = box.current;
+      if (!el) return;
+      const W = el.clientWidth;
+      const H = el.clientHeight;
+      const scale = Math.max(viewRef.current.scale, fitScale(W, H), Math.min(MAX_SCALE, OPEN_SCALE));
+      setView(clampView({ scale, x: W / 2 - x * scale, y: H / 2 - y * scale }));
+    },
+    [clampView, fitScale],
+  );
+  useImperativeHandle(handle, () => ({ fit, focus }), [fit, focus]);
 
   // A city map opens close in on its middle (the town's). The maker's preview laid out again keeps
   // the view; laid out at another size, it is fitted, so the new size is seen.
@@ -165,20 +184,27 @@ export function CityCanvas({
   return (
     <div
       ref={box}
-      className="absolute inset-0 cursor-grab touch-none overflow-hidden active:cursor-grabbing"
+      className={`absolute inset-0 touch-none overflow-hidden ${pointer ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
       data-testid="city-canvas"
       onPointerDown={(e) => {
         if (e.button !== 0 && e.button !== 1) return;
         (e.currentTarget as Element).setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, y: e.clientY, vx: viewRef.current.x, vy: viewRef.current.y };
+        drag.current = { x: e.clientX, y: e.clientY, vx: viewRef.current.x, vy: viewRef.current.y, moved: false };
       }}
       onPointerMove={(e) => {
         const d = drag.current;
-        if (d) setView((v) => clampView({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y }));
+        if (d) {
+          if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) d.moved = true;
+          if (d.moved) setView((v) => clampView({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y }));
+        }
         const p = at(e);
         onHover?.(p.x >= 0 && p.y >= 0 && p.x <= city.width && p.y <= city.height ? p : null);
       }}
-      onPointerUp={() => (drag.current = null)}
+      onPointerUp={(e) => {
+        const d = drag.current;
+        drag.current = null;
+        if (d && !d.moved && e.button === 0) onPick?.(at(e));
+      }}
       onPointerCancel={() => (drag.current = null)}
       onPointerLeave={() => onHover?.(null)}
     >

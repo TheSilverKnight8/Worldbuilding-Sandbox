@@ -3,8 +3,9 @@ import { chaikin, displace } from '../map/art/ink';
 import { newId } from '../ids';
 import { seededRandom } from '../rng';
 import { pickColor } from '../world/colors';
-import type { CityBuilding, CityDistrict, CityField, CityGround, CityMap, CityStreet, CityTree, CityWall, CityWater, SettlementKind } from '../world/types';
+import type { CityBuilding, CityDistrict, CityLandmark, CityField, CityGround, CityMap, CityStreet, CityTree, CityWall, CityWater, SettlementKind } from '../world/types';
 import { area2, areaOf, centroid, clipHalf, clockwise, compassOfStep, insetSides, inside, lineDist, sizeAcross, squarish, stepOf, type Labelled, type P } from './geometry';
+import { LANDMARK_PICTURES, type LandmarkPicture } from './landmarks';
 import { type CityPlace } from './place';
 
 // Laying out a city map (format 15, Caleb: generated, then edited by hand). Our own code, using
@@ -407,6 +408,7 @@ export function generateCity(input: CityInput): CityLayout {
   const C: P = [S / 2, S / 2];
   const dense = DENSE.includes(kind);
   const walled = kind === 'walled-city';
+  const ruins = kind === 'ruins';
   // Blocks: the wards between streets, in meters across.
   const b = kind === 'farm' ? 45 : Math.max(dense ? 48 : 40, Math.min(85, R * 0.28));
 
@@ -594,16 +596,19 @@ export function generateCity(input: CityInput): CityLayout {
     // A farm is its yard alone, in its fields.
     if (kind === 'farm') for (let c = 0; c < n; c++) if (kinds[c] === 'inner') kinds[c] = 'outer';
   }
-  // A castle's walls on the highest ground near the middle.
+  // A castle's walls: a castle's on the highest ground near the middle; a city's or walled city's
+  // (Caleb, part 2) on the highest ground in the town, inside it (not on its edge), off the market.
   let citadel = -1;
-  if (kind === 'castle') {
+  if (kind === 'castle' || kind === 'city' || kind === 'walled-city') {
+    const own = kind === 'castle';
     let best = -Infinity;
     for (const c of townCells()) {
       if (c === plaza) continue;
       const [x, y] = sites[c];
       const d = Math.hypot(x - C[0], y - C[1]);
-      if (d > R * 0.75 || isWet(x, y) || neighbors(c).some((o) => kinds[o] === 'water')) continue;
-      const score = heightAt(x, y) - d * 0.02;
+      if (isWet(x, y) || neighbors(c).some((o) => kinds[o] === 'water')) continue;
+      if (own ? d > R * 0.75 : neighbors(c).includes(plaza) || neighbors(c).some((o) => !town(o))) continue;
+      const score = heightAt(x, y) - d * (own ? 0.02 : 0.004);
       if (score > best) {
         best = score;
         citadel = c;
@@ -990,6 +995,7 @@ export function generateCity(input: CityInput): CityLayout {
     splitLots(clipHalf(poly, -nx, -ny, -c0 + gap, label), target, out, depth + 1, false);
   };
 
+  let castleAt: { x: number; y: number; size: number } | null = null;
   const baseLot = dense ? 140 : kind === 'castle' ? 240 : 480;
   const maxHouse = dense ? 210 : 150;
   for (const c of townCells()) {
@@ -1023,16 +1029,16 @@ export function generateCity(input: CityInput): CityLayout {
       continue;
     }
     if (c === citadel) {
-      // A castle's ward (pictured in a later stage): a keep in its yard, and ranges along two walls.
-      const { ux, uy, along, across } = sizeAcross(ward.pts);
-      const side = Math.max(12, Math.min(30, Math.sqrt(areaOf(ward.pts)) * 0.38));
-      const keepPts: P[] = clockwise([
-        [cx - ux * side * 0.5 + uy * side * 0.5, cy - uy * side * 0.5 - ux * side * 0.5],
-        [cx + ux * side * 0.5 + uy * side * 0.5, cy + uy * side * 0.5 - ux * side * 0.5],
-        [cx + ux * side * 0.5 - uy * side * 0.5, cy + uy * side * 0.5 + ux * side * 0.5],
-        [cx - ux * side * 0.5 - uy * side * 0.5, cy - uy * side * 0.5 + ux * side * 0.5],
-      ]);
-      keep(keepPts, c, buildings);
+      // A castle's ward: its keep in the yard (the castle's picture, seen from the south), and ranges along the walls.
+      const { along, across } = sizeAcross(ward.pts);
+      const side = Math.max(14, Math.min(34, Math.sqrt(areaOf(ward.pts)) * 0.42));
+      const keepPts: P[] = [
+        [cx - side * 0.65, cy - side * 0.65],
+        [cx + side * 0.65, cy - side * 0.65],
+        [cx + side * 0.65, cy + side * 0.65],
+        [cx - side * 0.65, cy + side * 0.65],
+      ];
+      castleAt = { x: cx, y: cy, size: side };
       const lots: Labelled[] = [];
       splitLots({ pts: ward.pts, labels: ward.labels.map(() => LANE) }, Math.max(160, (along * across) / 10), lots, 0, false);
       for (const lot of lots) {
@@ -1053,7 +1059,7 @@ export function generateCity(input: CityInput): CityLayout {
       if (!front && !edge) {
         // Yards behind the houses; a few back buildings in the busiest middle.
         if (dense && d < 0.35 && rand() < 0.25 && squarish(lot.pts)) keep(insetSides(lot, () => 0.15).pts, c, buildings);
-        else if (a > 120 && rand() < (dense ? 0.12 : 0.5)) trees.push({ x: round1(centroid(lot.pts)[0]), y: round1(centroid(lot.pts)[1]), r: round1(2.5 + rand() * 2.5) });
+        else if (a > 120 && rand() < (ruins ? 0.45 : dense ? 0.12 : 0.5)) trees.push({ x: round1(centroid(lot.pts)[0]), y: round1(centroid(lot.pts)[1]), r: round1(2.5 + rand() * 2.5) });
         continue;
       }
       if (d > 0.8 && rand() < (d - 0.8) * 1.5) continue;
@@ -1076,6 +1082,8 @@ export function generateCity(input: CityInput): CityLayout {
   const plants = place.plants;
   const woodsShare = plants === 'deciduous' || plants === 'pine' || plants === 'jungle' ? 0.3 : plants === 'reeds' ? 0.12 : plants === 'grass' || plants === 'shrub' ? 0.08 : 0.04;
   const bare = plants === 'dunes' ? 0.6 : plants === 'cactus' ? 0.5 : plants === 'none' ? 0.3 : 0.04;
+  // Round ruins the woods have come back (twice as much, and nearer), and the fields are left to meadow.
+  const woods = ruins ? woodsShare * 2 : woodsShare;
   for (let c = 0; c < n; c++) {
     if (kinds[c] !== 'outer' || !p.rings[c].length) continue;
     const [sx, sy] = sites[c];
@@ -1104,7 +1112,7 @@ export function generateCity(input: CityInput): CityLayout {
     if (rand() < bare) continue;
     const area = wardOf(c, hedge);
     if (area.pts.length < 3 || areaOf(area.pts) < 200) continue;
-    if (d > 1.3 && rand() < woodsShare * (d > 2 ? 1.6 : 1)) {
+    if (d > (ruins ? 1.1 : 1.3) && rand() < woods * (d > 2 ? 1.6 : 1)) {
       // Woods: trees all over the patch.
       const [x0, y0, x1, y1] = bbox(area.pts);
       const step = 7 + rand() * 2;
@@ -1123,7 +1131,7 @@ export function generateCity(input: CityInput): CityLayout {
     const lots: Labelled[] = [];
     const target = d < 2 ? 2500 + rand() * 4000 : 6000 + rand() * 9000;
     splitLots({ pts: area.pts, labels: area.labels }, target, lots, 0, false);
-    let farmstead = onRoad && d > 1.6 && kind !== 'farm' && rand() < 0.35;
+    let farmstead = onRoad && d > 1.6 && kind !== 'farm' && !ruins && rand() < 0.35;
     for (const lot of lots) {
       const fp = insetSides(lot, (i) => (lot.labels[i] < 0 ? 0.8 : 0));
       if (fp.pts.length < 3 || areaOf(fp.pts) < 150) continue;
@@ -1138,7 +1146,7 @@ export function generateCity(input: CityInput): CityLayout {
         if (h2) keep(h2, c, buildings);
         const [lx, ly] = centroid(fp.pts);
         trees.push({ x: round1(lx), y: round1(ly), r: round1(3 + rand() * 2) });
-      } else if (rand() > 0.22) {
+      } else if (!ruins && rand() > 0.22) {
         const { ux, uy } = sizeAcross(fp.pts);
         const turn = rand() < 0.3 ? 90 : 0;
         f.furrows = Math.round((compassOfStep([ux, uy]) + turn) % 180);
@@ -1246,6 +1254,148 @@ export function generateCity(input: CityInput): CityLayout {
     });
   }
 
+  // ---- Landmarks (Caleb, part 2): the important buildings, drawn as pictures seen from the south,
+  // standing on their footprints; the plan buildings and trees there are taken away.
+  const landmarks: CityLandmark[] = [];
+  const add = (lk: LandmarkPicture, x: number, y: number, size: number) => landmarks.push({ id: newId(), kind: lk, x: round1(x), y: round1(y), size: round1(size) });
+  const used = new Set<number>([plaza, citadel]);
+  /** A spot in patch c's ward where a footprint `size` across fits, as near `toward` as it will go; smaller if it must. */
+  const spotIn = (c: number, lk: LandmarkPicture, size: number, toward: P | null): [number, number, number] | null => {
+    const ward = wardOf(c, (e) => sideInset(e, c));
+    if (ward.pts.length < 3) return null;
+    const [cx, cy] = centroid(ward.pts);
+    for (let sz = size; sz >= size * 0.6; sz *= 0.85) {
+      const w = sz / 2;
+      const d = (sz * LANDMARK_PICTURES[lk].depth) / 2;
+      for (const t of toward ? [0.6, 0.45, 0.3, 0.15, 0] : [0]) {
+        const x = toward ? cx + (toward[0] - cx) * t : cx;
+        const y = toward ? cy + (toward[1] - cy) * t : cy;
+        const corners: P[] = [[x - w, y - d], [x + w, y - d], [x + w, y + d], [x - w, y + d]];
+        if (corners.every(([qx, qy]) => inside(ward.pts, qx, qy) && !isWet(qx, qy))) return [x, y, sz];
+      }
+    }
+    return null;
+  };
+  /** The town patch farthest from the landmarks so far (within the town's middle), for the next one. */
+  const farthest = () => {
+    let best = -1;
+    let bestD = -1;
+    for (const c of townCells()) {
+      if (used.has(c)) continue;
+      const [x, y] = sites[c];
+      if (Math.hypot(x - C[0], y - C[1]) > R * 0.85 || isWet(x, y)) continue;
+      let dmin = Infinity;
+      for (const l of landmarks) dmin = Math.min(dmin, Math.hypot(x - l.x, y - l.y));
+      for (const u of used) if (u >= 0) dmin = Math.min(dmin, Math.hypot(x - sites[u][0], y - sites[u][1]));
+      dmin *= 0.85 + rand() * 0.3;
+      if (dmin > bestD) {
+        bestD = dmin;
+        best = c;
+      }
+    }
+    return best;
+  };
+  const placeAway = (lk: LandmarkPicture, size: number) => {
+    for (let tries = 0; tries < 6; tries++) {
+      const c = farthest();
+      if (c < 0) return;
+      used.add(c);
+      const at = spotIn(c, lk, size, null);
+      if (at) return void add(lk, at[0], at[1], at[2]);
+    }
+  };
+  // The castle in its walls (a castle's own; a city's or walled city's on its highest ground).
+  if (castleAt) add('castle', castleAt.x, castleAt.y, castleAt.size);
+  if (dense && plaza >= 0) {
+    // A monument in the main square.
+    if (squares.length) {
+      const [mx, my] = centroid(squares[0]);
+      add('monument', mx, my, 5 + rand() * 2);
+    }
+    // A temple by the market: in the largest patch beside it, toward the square.
+    const big = kind === 'city' || kind === 'walled-city';
+    const temples = big ? Math.max(2, Math.min(4, 1 + Math.round(population / 6000))) : 1;
+    const besideMarket = neighbors(plaza)
+      .filter((c) => town(c) && !used.has(c))
+      .sort((a, c) => areaOf(wardOf(c, (e) => sideInset(e, c)).pts) - areaOf(wardOf(a, (e) => sideInset(e, a)).pts));
+    for (const c of besideMarket) {
+      const at = spotIn(c, 'temple', big ? 38 + rand() * 6 : 26 + rand() * 6, sites[plaza]);
+      if (!at) continue;
+      used.add(c);
+      add('temple', at[0], at[1], at[2]);
+      break;
+    }
+    // More temples in a city, and a tower or two in larger towns, spread through the town.
+    for (let i = landmarks.filter((l) => l.kind === 'temple').length; i < temples; i++) placeAway('temple', 22 + rand() * 6);
+    const towers = population >= 12000 ? 2 : population >= 5000 ? 1 : 0;
+    for (let i = 0; i < towers; i++) placeAway('tower', 8 + rand() * 2);
+  }
+  // A shrine on a village's green.
+  if (kind === 'village' && plaza >= 0) add('shrine', sites[plaza][0], sites[plaza][1], 7 + rand() * 2);
+  // A port's lighthouse at its harbour: on the shore of the town patch on the sea (or lake) nearest the middle.
+  if (kind === 'port' && chosen.some((w) => w.kind !== 'river')) {
+    const shore = townCells()
+      .filter((c) => neighbors(c).some((o) => kinds[o] === 'water'))
+      .sort((a, c) => Math.hypot(sites[a][0] - C[0], sites[a][1] - C[1]) - Math.hypot(sites[c][0] - C[0], sites[c][1] - C[1]));
+    for (const c of shore) {
+      const wet = neighbors(c).find((o) => kinds[o] === 'water' && mask.at(sites[o][0], sites[o][1]) === 1);
+      if (wet === undefined) continue;
+      const [ax, ay] = sites[c];
+      const [bx, by] = sites[wet];
+      const len = Math.hypot(bx - ax, by - ay);
+      let last = -1;
+      for (let t = 0; t <= 1; t += 0.01) {
+        if (mask.at(ax + (bx - ax) * t, ay + (by - ay) * t) !== 0) break;
+        last = t;
+      }
+      if (last < 0) continue;
+      const back = Math.min(last * len, 7) / len;
+      add('lighthouse', ax + (bx - ax) * (last - back), ay + (by - ay) * (last - back), 9 + rand() * 2);
+      break;
+    }
+  }
+  const footprints = landmarks.map((l) => {
+    const w = l.size / 2 + 1.5;
+    const d = (l.size * LANDMARK_PICTURES[l.kind as LandmarkPicture].depth) / 2 + 1.5;
+    return [l.x - w, l.y - d, l.x + w, l.y + d] as const;
+  });
+  const under = (x: number, y: number) => footprints.some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+  const clear = buildings.filter((bl) => !bl.points.some(([x, y]) => under(x, y)) && !under(...centroid(bl.points)) && !landmarks.some((l) => inside(bl.points, l.x, l.y)));
+  const clearTrees = trees.filter((t) => !under(t.x, t.y));
+
+  // ---- Ruins (Caleb: laid out like any town, then drawn ruined): about three buildings in ten gone,
+  // trees grown up where some of them stood; most of the rest roofless, their walls broken (drawn so);
+  // a few still roofed. Trees in the streets too.
+  let standing = clear;
+  if (ruins) {
+    standing = [];
+    for (const bl of clear) {
+      const r = rand();
+      if (r < 0.3) {
+        const [x, y] = centroid(bl.points);
+        if (rand() < 0.45 && !under(x, y)) clearTrees.push({ x: round1(x), y: round1(y), r: round1(2.5 + rand() * 2.5) });
+        continue;
+      }
+      if (r < 0.85) bl.roofless = true;
+      standing.push(bl);
+    }
+    for (const st of streets) {
+      const pts = st.points;
+      for (let i = 1; i < pts.length; i++) {
+        const [ax, ay] = pts[i - 1];
+        const [bx, by] = pts[i];
+        const l = Math.hypot(bx - ax, by - ay);
+        for (let t = rand() * 18; t < l; t += 12 + rand() * 14) {
+          if (rand() > 0.16) continue;
+          const x = ax + ((bx - ax) * t) / l + (rand() - 0.5) * st.width * 0.6;
+          const y = ay + ((by - ay) * t) / l + (rand() - 0.5) * st.width * 0.6;
+          if (Math.hypot(x - C[0], y - C[1]) > R * 1.3 || isWet(x, y) || under(x, y)) continue;
+          clearTrees.push({ x: round1(x), y: round1(y), r: round1(1.8 + rand() * 1.8) });
+        }
+      }
+    }
+  }
+
   return {
     at: { x: place.x, y: place.y },
     width: S,
@@ -1259,12 +1409,12 @@ export function generateCity(input: CityInput): CityLayout {
     walls,
     districts,
     squares,
-    landmarks: [],
+    landmarks,
     fields,
-    trees,
+    trees: clearTrees,
     texts: [],
     decorations: [],
-    buildings,
+    buildings: standing,
     ground,
   };
 }

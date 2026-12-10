@@ -1,11 +1,14 @@
-import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { Layers, Map as MapIcon, Maximize } from 'lucide-react';
 import { Segmented, cx } from '../components/ui';
 import { cityDistrictsShownFor, lookFor, onLookChange, setCityDistrictsShown, setLook } from '../lib/session';
 import { heightAt, waterAt } from '../lib/city/ground';
 import type { CityDrawOptions } from '../lib/city/render';
-import type { CityMap, WorldDoc } from '../lib/world/types';
+import { pictureBox } from '../lib/city/art';
+import { landmarkLabel, pictureOf } from '../lib/city/landmarks';
+import type { CityLandmark, CityMap, WorldDoc } from '../lib/world/types';
+import { LandmarkPanel } from './LandmarkPanel';
 import { MapList } from '../map/MapList';
 import { CityCanvas, type CityCanvasHandle } from './CityCanvas';
 
@@ -27,7 +30,48 @@ export function CityView({ world, city }: { world: WorldDoc; city: CityMap }) {
   const canvas = useRef<CityCanvasHandle>(null);
   const settlement = world.records[city.settlement];
   const name = settlement?.name || 'Untitled settlement';
-  const options: CityDrawOptions = useMemo(() => ({ look, districts, elevation }), [look, districts, elevation]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const options: CityDrawOptions = useMemo(() => ({ look, districts, elevation, pictureOf: (l: CityLandmark) => pictureOf(l, world), selected }), [look, districts, elevation, world, selected]);
+  /** The landmark whose picture is under a point (the nearest the front where they overlap). */
+  const landmarkAt = (p: { x: number; y: number }) => {
+    let best: CityLandmark | null = null;
+    for (const l of city.landmarks) {
+      const b = pictureBox(l, pictureOf(l, world));
+      if (p.x < b.x0 || p.x > b.x1 || p.y < b.y0 || p.y > b.y1) continue;
+      if (!best || l.y > best.y) best = l;
+    }
+    return best;
+  };
+  const picked = selected ? city.landmarks.find((l) => l.id === selected) : undefined;
+  const hovered = hover ? landmarkAt(hover) : null;
+
+  // A different city map shown: nothing picked (declared before the focus below, which may pick one).
+  useEffect(() => setSelected(null), [city.id]);
+
+  // Coming from a landmark entry's page: the landmark picked and the map centered on it.
+  const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    const focus = (location.state as { cityLandmark?: string } | null)?.cityLandmark;
+    if (!focus) return;
+    const l = city.landmarks.find((x) => x.id === focus);
+    if (l) {
+      setSelected(l.id);
+      const b = pictureBox(l, pictureOf(l, world));
+      requestAnimationFrame(() => canvas.current?.focus(l.x, (b.y0 + b.y1) / 2));
+    }
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location.key, location.state, location.pathname, city, navigate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Escape lets go of the landmark picked.
+  useEffect(() => {
+    if (!selected) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelected(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selected]);
   const made = new Date(city.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
   const toggleDistricts = () => {
     setCityDistrictsShown(world.id, !districts);
@@ -47,8 +91,9 @@ export function CityView({ world, city }: { world: WorldDoc; city: CityMap }) {
         </span>
       </div>
       <div className="relative min-h-0 flex-1 bg-raised">
-        <CityCanvas handle={canvas} city={city} options={options} onHover={setHover} />
+        <CityCanvas handle={canvas} city={city} options={options} onHover={setHover} onPick={(p) => setSelected(landmarkAt(p)?.id ?? null)} pointer={!!hovered} />
         <MapList world={world} />
+        {picked && <LandmarkPanel key={picked.id} world={world} city={city} landmark={picked} onClose={() => setSelected(null)} />}
         <div className="absolute right-3 top-3 flex items-center gap-1.5 rounded-xl border border-line bg-surface/95 p-1 shadow-card">
           {city.districts.length > 0 && (
             <Switch on={districts} onClick={toggleDistricts} title="Districts: their colors and names" icon={<MapIcon className="size-4" />}>
@@ -75,6 +120,12 @@ export function CityView({ world, city }: { world: WorldDoc; city: CityMap }) {
       <div className="flex h-8 shrink-0 items-center gap-4 border-t border-line bg-surface px-3 text-xs text-muted" data-testid="city-readout">
         {hover ? (
           <span className="text-ink">
+            {hovered && (
+              <>
+                <span className="font-medium">{landmarkLabel(hovered, world)}</span>
+                <span className="mx-2 text-line">|</span>
+              </>
+            )}
             <span className="font-mono">
               {meters(hover.x)} E, {meters(hover.y)} S
             </span>

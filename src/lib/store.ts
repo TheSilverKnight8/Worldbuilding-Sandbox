@@ -17,6 +17,7 @@ import { lastMapFor } from './session';
 import { checkBox, sectionItems, type RegionBox } from './map/regional';
 import type { CityLayout } from './city/generate';
 import { isPlaced } from './city/place';
+import { LANDMARK_PICTURES, pictureOf } from './city/landmarks';
 import { metaOf, type BiomeFields, type CityMap, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type RegionalMap, type River, type Road, type Decoration, type RegionLayer, REGION_LAYERS, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
 
 export interface SaveStatus {
@@ -896,6 +897,45 @@ export function keepCity(settlement: string, layout: CityLayout): Result<string>
   updateWorld((d) => ({ ...d, cityMaps: [...d.cityMaps, city] }));
   openCity(id);
   return { ok: true, value: id };
+}
+
+/**
+ * Links a landmark on a city map to a landmark entry, or takes its link off (null). Its picture
+ * then follows the entry's Kind, where that kind has one (Caleb), when it is drawn.
+ */
+export function linkLandmark(cityId: string, landmarkId: string, entryId: string | null): Result {
+  const doc = openDoc();
+  const city = doc?.cityMaps.find((c) => c.id === cityId);
+  if (!doc || !city?.landmarks.some((l) => l.id === landmarkId)) return { ok: false, reason: 'That landmark is no longer on the map.' };
+  if (entryId && doc.records[entryId]?.kind !== 'landmark') return { ok: false, reason: 'A landmark is linked to a landmark entry.' };
+  updateWorld((d) => ({
+    ...d,
+    cityMaps: d.cityMaps.map((c) =>
+      c.id !== cityId
+        ? c
+        : {
+            ...c,
+            landmarks: c.landmarks.map((l) => {
+              if (l.id !== landmarkId) return l;
+              const { entry: _entry, ...rest } = l;
+              return entryId ? { ...rest, entry: entryId } : rest;
+            }),
+          },
+    ),
+  }));
+  return { ok: true, value: undefined };
+}
+
+/** Makes a landmark entry for a landmark on a city map, its Kind the landmark's picture's, and links them. Returns the entry's ID. */
+export function newLandmarkEntry(cityId: string, landmarkId: string, name: string): Result<string> {
+  const doc = openDoc();
+  const l = doc?.cityMaps.find((c) => c.id === cityId)?.landmarks.find((x) => x.id === landmarkId);
+  if (!doc || !l) return { ok: false, reason: 'That landmark is no longer on the map.' };
+  const r = addEntry('landmark', name.trim() || undefined);
+  if (!r.ok) return r;
+  updateEntry(r.value, { fields: { kind: LANDMARK_PICTURES[pictureOf(l, doc)].label } });
+  const linked = linkLandmark(cityId, landmarkId, r.value);
+  return linked.ok ? r : linked;
 }
 
 /** Deletes a city map and its stored buildings and ground. */
