@@ -868,6 +868,15 @@ Built from Caleb's answers below ("the shape works, go ahead"). Parts still to c
 | Looks | Atlas: ink on the parchment, buildings hatched on one side when zoomed in, trees as scalloped crowns. Painterly: the ground in the biome's color, roofs in the settlement's color, the water blue. The same zoom limit and the same fonts as the map. |
 | Measured (headless Chrome, here) | Laying out: a town of 2,500 about 40 ms (about 690 buildings), a walled city of 15,000 about 120 ms (about 4,800 buildings), a port of 5,000 about 1,300 buildings, a village 131, a castle 392, a farm 4. The first drawing 70 to 340 ms, later ones a few ms. |
 
+## City maps, part 2: landmarks and ruins (asked after part 1; not built yet)
+
+At part 1's checkpoint Caleb liked the look ("I like how that looks for now"), but expected things "a lot bigger": "like the default SimCity view but top down". How far in a city map opens is being settled with him from screenshots at several zooms (SimCity's own default zoom could not be found in a source). His answers for part 2:
+
+| Question | Caleb |
+| --- | --- |
+| Landmarks the app places by itself when it lays out a town (drawn as pictures seen from the south, linkable to landmark entries) | All four offered: temples (one by the market in towns, more in cities, a shrine in villages); castles (the keep inside a castle's walls, a castle on the highest ground of cities and walled cities); a lighthouse at a port's harbour; towers and monuments (a monument in the main square, a tower or two in larger towns). Anything else is placed by hand, once editing comes (part 3). |
+| A landmark linked to an entry of another Kind (a Tower entry linked to a temple) | The picture follows the entry, where that kind has a town picture (Castle, Fortress, Temple, Shrine, Tower, Monument, Lighthouse, Tomb); other kinds keep the picture. The link is made from the city map, to a landmark entry the world has or a new one made there. |
+
 ## City maps (asked after the regional maps)
 
 Caleb kept regional maps as they are, and moved on to city maps, next in the build order. His answers (they replace the earlier city map answers where they differ):
