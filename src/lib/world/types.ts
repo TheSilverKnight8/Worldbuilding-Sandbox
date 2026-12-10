@@ -113,6 +113,21 @@ export interface MapInfo {
   regions: Record<RegionLayer, RegionOverlay>;
 }
 
+/**
+ * A regional map (format 14, Caleb): a zoomed-in area of the world map, made from it once and then
+ * a map of its own (later changes to the world map do not reach it). It has its own polygons and
+ * everything on them; entries are the world's, shared by every map.
+ */
+export interface RegionalMap {
+  id: string;
+  name: string;
+  /** ISO timestamp. */
+  createdAt: string;
+  /** The box on the world map it was made from, in the world map's units: for reference only. */
+  from: { x: number; y: number; width: number; height: number };
+  map: MapInfo;
+}
+
 /** The region overlays (Caleb: each on its own). */
 export type RegionLayer = 'nation' | 'culture' | 'faction';
 export const REGION_LAYERS: readonly RegionLayer[] = ['nation', 'culture', 'faction'];
@@ -280,8 +295,10 @@ export interface WorldDoc {
   createdAt: string;
   updatedAt: string;
   records: Record<string, WorldRecord>;
-  /** null until the map is set up. */
+  /** The world map: null until it is set up. */
   map: MapInfo | null;
+  /** Regional maps (format 14), in the order they were made. */
+  regionalMaps: RegionalMap[];
 }
 
 /** What the world list on Home needs, kept apart so Home does not load whole worlds. */

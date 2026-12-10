@@ -1,5 +1,5 @@
 import { pickColor, isHex } from './colors';
-import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type River, type Road, type RoadKind, type Decoration, type DecorationKind, type RegionLayer, type RegionOverlay, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
+import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type RegionalMap, type River, type Road, type RoadKind, type Decoration, type DecorationKind, type RegionLayer, type RegionOverlay, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
 
 // Every world carries a format version, both in this browser's storage and in an
 // exported file. When the shape of a world changes, FORMAT_VERSION goes up and
@@ -27,7 +27,7 @@ import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, type Cliff, type MapText, type
 //  13  Maritime routes: a road may be marked `water` (over the sea and lakes, along rivers).
 
 export const FORMAT = 'worldbuilding-sandbox-world';
-export const FORMAT_VERSION = 13;
+export const FORMAT_VERSION = 14;
 
 /** The file extension for exported worlds. They are JSON text. */
 export const FILE_SUFFIX = '.world.json';
@@ -100,6 +100,8 @@ function upgrade(raw: Record<string, unknown>, from: number): Record<string, unk
     o = { ...o, records };
   }
   // 12 -> 13: roads may be maritime routes (`water`); older ones are all land roads, so nothing changes.
+  // 13 -> 14: a world may hold regional maps; older ones have none.
+  if (from < 14) o = { ...o, regionalMaps: [] };
   return o;
 }
 
@@ -159,6 +161,29 @@ function readMap(v: unknown): MapInfo | null {
     decorations: readDecorations(m.decorations),
     regions: readRegions(m.regions, String(m.landBlob)),
   };
+}
+
+/** Regional maps that make sense: an ID, a name, the box they were made from, and a map that reads. */
+function readRegionalMaps(v: unknown): RegionalMap[] {
+  if (!Array.isArray(v)) return [];
+  const out: RegionalMap[] = [];
+  const ids = new Set<string>();
+  const now = new Date().toISOString();
+  for (const item of v.slice(0, 10000)) {
+    const r = rec(item);
+    const map = readMap(r.map);
+    const f = rec(r.from);
+    if (!isStr(r.id) || !r.id || ids.has(r.id) || !map) continue;
+    ids.add(r.id);
+    out.push({
+      id: r.id,
+      name: isStr(r.name) && r.name.trim() ? r.name : 'Regional map',
+      createdAt: isDate(r.createdAt) ? r.createdAt : now,
+      from: { x: isNum(f.x) ? f.x : 0, y: isNum(f.y) ? f.y : 0, width: isPos(f.width) ? f.width : 0, height: isPos(f.height) ? f.height : 0 },
+      map,
+    });
+  }
+  return out;
 }
 
 /** A map's region overlays, before any are painted: a grid blob each (named after the land's) and no slots. */
@@ -335,6 +360,7 @@ export function readWorld(raw: unknown, version: number): Parsed<WorldDoc> {
       updatedAt: isDate(o.updatedAt) ? o.updatedAt : now,
       records,
       map: readMap(o.map),
+      regionalMaps: readRegionalMaps(o.regionalMaps),
     },
   };
 }

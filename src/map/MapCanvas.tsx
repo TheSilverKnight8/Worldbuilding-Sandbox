@@ -13,7 +13,7 @@ import { cliffAt, cliffDrawings, cliffWaterfalls, riversAtFalls, snapCliff, type
 import { riverAt, riverShapes, routeRiver, snapLine, type RiverShape } from '../lib/map/rivers';
 import { mapIcons, placedToPlacement } from '../lib/map/scene';
 import type { Brush, MapPainter } from '../lib/map/paint';
-import { MapRenderer, type MapStyle, type Scene, type View } from '../lib/map/render';
+import { MapRenderer, boundsOf, type MapStyle, type Scene, type View } from '../lib/map/render';
 import { computeHeights, iconCell } from '../lib/map/terrain';
 import { loadMapFonts, measureContext, textAt, textOutline } from '../lib/map/text';
 import type { NodeTarget } from '../lib/map/nodes';
@@ -159,9 +159,28 @@ interface Props {
   onMoveIcon: (id: string, x: number, y: number) => void;
   /** Takes over an icon the app drew by itself (it becomes a placed icon); returns the new icon's ID. `meters` is the ground's height under it. */
   onAdoptIcon: (p: Placement, meters: number) => string;
+  /** Choosing a regional map's area (format 14): a drag draws a box on the map, which `onBox` is given (null for a click). */
+  boxMode?: boolean;
+  /** The box chosen, shown with the rest of the map dimmed. */
+  areaBox?: AreaBox | null;
+  onBox?: (box: AreaBox | null) => void;
+  /** A regional map (Caleb): only this box of the map is shown, and the view stays within it. */
+  bounds?: AreaBox | null;
+}
+
+/** A box on the map, in map units. */
+export interface AreaBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 const MAX_SCALE = 60;
+/** How much of the window the map fills when fitted. */
+const FIT = 0.94;
+/** The scale at which a box fills the window, fitted. */
+const fitScale = (w: number, h: number, b: { width: number; height: number }) => Math.min(w / b.width, h / b.height) * FIT;
 /** After zooming or panning stops for this long, the map is drawn again at full quality. */
 const SETTLE_MS = 110;
 /** After zooming, a little longer: a wheel's notches come further apart than a drag's moves, and the map should not be drawn again between them (Caleb). */
@@ -177,6 +196,8 @@ export { placedToPlacement };
 /** The map on screen, in the atlas or painterly look. */
 export function MapCanvas(props: Props) {
   const { handle, graph, seed, style, looks, placed, hiddenAuto, overlay, iconMode, iconTool, rivers, riverMode, riverTool, selectedRiver, cliffs, cliffMode, cliffTool, selectedCliff, texts, roads, roadMode, roadTool, selectedRoad, markedStretch, regionLayers, decorations, decoMode, decoTool, selectedDeco, kmPerUnit, textMode, textTool, selectedText, nodeMode, selectedNode, selectedIcon, brush, tool, painter, onHover, onPick, onZoom } = props;
+  const pb = props.bounds;
+  const bounds = useMemo(() => (pb ? { x: pb.x, y: pb.y, width: pb.width, height: pb.height } : null), [pb?.x, pb?.y, pb?.width, pb?.height]); // eslint-disable-line react-hooks/exhaustive-deps
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const renderer = useRef<MapRenderer | null>(null);
@@ -213,7 +234,9 @@ export function MapCanvas(props: Props) {
   const cliffLines = useRef<{ id: string; pts: [number, number][] }[] | null>(null);
   const [hoverCell, setHoverCell] = useState(-1);
   const [space, setSpace] = useState(false);
-  const drag = useRef<{ kind: 'pan' | 'paint' | 'stroke' | 'icon' | 'river' | 'cliff' | 'text' | 'move-text' | 'road' | 'mark' | 'deco'; x: number; y: number; vx: number; vy: number; id?: string; ox?: number; oy?: number } | null>(null);
+  const drag = useRef<{ kind: 'pan' | 'paint' | 'stroke' | 'icon' | 'river' | 'cliff' | 'text' | 'move-text' | 'road' | 'mark' | 'deco' | 'box'; x: number; y: number; vx: number; vy: number; id?: string; ox?: number; oy?: number } | null>(null);
+  /** While a regional map's box is dragged: its first corner and the corner under the pointer. */
+  const [boxDraft, setBoxDraft] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   /** While an icon is dragged: its new position (committed when the drag ends). */
   const [moving, setMoving] = useState<{ id: string; x: number; y: number } | null>(null);
   /** Nodes mode: the icon or text under the cursor. */
@@ -274,8 +297,8 @@ export function MapCanvas(props: Props) {
   }, [freeDraft]);
   /** A river or cliff being drawn by hand (map units), until the pointer is let go. */
   const [draft, setDraft] = useState<[number, number][] | null>(null);
-  const live = useRef({ style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit, regionLayers });
-  live.current = { style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit, regionLayers };
+  const live = useRef({ style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit, regionLayers, bounds });
+  live.current = { style, looks, placed: shownIcons, overlay, hidden, shapes, cliffs, texts: shownTexts, roads, decos: shownDecos, kmPerUnit, regionLayers, bounds };
 
   /** The region overlays as drawn, per overlay: made again when its cells, the land or its colors change. */
   const regionArt = useRef<Partial<Record<RegionLayer, { tick: number; colors: string; art: RegionDrawing }>>>({});
@@ -357,13 +380,13 @@ export function MapCanvas(props: Props) {
       heights.current = computeHeights(map.graph, map.land, map.elevation, l.placed, l.cliffs);
       heightsStale.current = false;
     }
-    return { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads(), regions: deriveRegions(), decorations: { list: l.decos, kmPerUnit: l.kmPerUnit } };
+    return { graph: map.graph, land: map.land, biome: map.biome, coast: coast.current, looks: l.looks, icons: buildIcons(), heights: heights.current, overlay: l.overlay, noisy, rivers: derive().rivers, cliffs: derive().art, texts: l.texts, roads: deriveRoads(), regions: deriveRegions(), decorations: { list: l.decos, kmPerUnit: l.kmPerUnit }, ...(l.bounds ? { bounds: l.bounds } : {}) };
   }, [noisy, buildIcons, derive, deriveRoads, deriveRegions]);
 
   /** What the picture of the whole map would be drawn from now (see `wholeFrom`). */
   const wholeKeys = useCallback(
     (scene: Scene, style: MapStyle, el: HTMLElement) => ({
-      all: [style, scene.graph, scene.looks, scene.overlay, live.current.regionLayers, el.clientWidth, el.clientHeight, window.devicePixelRatio],
+      all: [style, scene.graph, scene.looks, scene.overlay, live.current.regionLayers, el.clientWidth, el.clientHeight, window.devicePixelRatio, scene.bounds],
       edits: [mapTick.current, scene.coast, scene.icons, scene.heights, scene.rivers, scene.cliffs, scene.texts, scene.roads, scene.decorations?.list, scene.decorations?.kmPerUnit, ...(scene.regions ?? [])],
     }),
     [],
@@ -376,10 +399,10 @@ export function MapCanvas(props: Props) {
       const c = backdrop.current;
       const el = box.current;
       if (!r || !c || !el || !el.clientWidth || !el.clientHeight) return;
-      const g = scene.graph;
-      // The whole map fitted to the window, at the screen's pixels (no more than 4,096 a side).
+      // The whole map (a regional map's box) fitted to the window, at the screen's pixels (no more than 4,096 a side).
+      const b = boundsOf(scene);
       const dpr = window.devicePixelRatio || 1;
-      const scale = Math.min(el.clientWidth / g.width, el.clientHeight / g.height, 4096 / dpr / g.width, 4096 / dpr / g.height);
+      const scale = Math.min(el.clientWidth / b.width, el.clientHeight / b.height, 4096 / dpr / b.width, 4096 / dpr / b.height);
       r.drawWhole(c, scene, style, scale);
       wholeFrom.current = wholeKeys(scene, style, el);
       setWhole({ scale, style });
@@ -453,7 +476,9 @@ export function MapCanvas(props: Props) {
 
   /** Draws on the next animation frame (painting). */
   const drawSoon = useCallback(() => {
+    // The drawing waiting for the view to settle is not needed now: forgotten, so drawings made in the background draw the map again.
     window.clearTimeout(settle.current);
+    settle.current = 0;
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
@@ -533,10 +558,9 @@ export function MapCanvas(props: Props) {
   // Icon drawings made in the background are ready: draw again.
   useEffect(() => {
     // Sprites made in the background: draw again, unless the view is still moving (it is drawn once it settles).
-    onSpritesReady(() => {
+    return onSpritesReady(() => {
       if (!settle.current) drawSoon();
     });
-    return () => onSpritesReady(null);
   }, [drawSoon]);
 
   useEffect(() => drawSoon(), [style, overlay, shownTexts, roads, shownDecos, regionLayers, drawSoon]);
@@ -561,27 +585,48 @@ export function MapCanvas(props: Props) {
     drawSettled(zoomed ? ZOOM_SETTLE_MS : SETTLE_MS);
   }, [view, drawSettled, currentScene]);
 
+  /**
+   * A regional map's view, kept within its box: no further out than the box fitted to the window
+   * (centered there), and not moved past its edges (Caleb). Other maps' views are as given.
+   */
+  const clampView = useCallback(
+    (v: View): View => {
+      const el = box.current;
+      if (!bounds || !el || !el.clientWidth || !el.clientHeight) return v;
+      const W = el.clientWidth;
+      const H = el.clientHeight;
+      const scale = Math.min(Math.max(MAX_SCALE, fitScale(W, H, bounds)), Math.max(fitScale(W, H, bounds), v.scale));
+      const axis = (at: number, start: number, size: number, room: number) => {
+        const len = size * scale;
+        if (len <= room) return (room - len) / 2 - start * scale;
+        return Math.min(-start * scale, Math.max(room - (start + size) * scale, at));
+      };
+      return { scale, x: axis(v.x, bounds.x, bounds.width, W), y: axis(v.y, bounds.y, bounds.height, H) };
+    },
+    [bounds],
+  );
+
   const fit = useCallback(() => {
     const el = box.current;
     if (!el) return;
-    const scale = Math.min(el.clientWidth / graph.width, el.clientHeight / graph.height) * 0.94;
-    const v = { scale, x: (el.clientWidth - graph.width * scale) / 2, y: (el.clientHeight - graph.height * scale) / 2 };
+    const scale = fitScale(el.clientWidth, el.clientHeight, graph);
+    const v = clampView({ scale, x: (el.clientWidth - graph.width * scale) / 2, y: (el.clientHeight - graph.height * scale) / 2 });
     viewRef.current = v;
     setView(v);
     drawSoon();
-  }, [graph, drawSoon]);
+  }, [graph, drawSoon, clampView]);
   const focus = useCallback(
     (x: number, y: number) => {
       const el = box.current;
       if (!el) return;
       // About forty polygons across, or closer if already closer.
       const scale = Math.max(viewRef.current.scale, el.clientWidth / (graph.spacing * 40));
-      const v = { scale, x: el.clientWidth / 2 - x * scale, y: el.clientHeight / 2 - y * scale };
+      const v = clampView({ scale, x: el.clientWidth / 2 - x * scale, y: el.clientHeight / 2 - y * scale });
       viewRef.current = v;
       setView(v);
       drawSoon();
     },
-    [graph, drawSoon],
+    [graph, drawSoon, clampView],
   );
   const sceneNow = useCallback(() => {
     const scene = currentScene();
@@ -602,10 +647,14 @@ export function MapCanvas(props: Props) {
   }, []);
 
   useEffect(() => {
-    const ro = new ResizeObserver(() => drawSoon());
+    const ro = new ResizeObserver(() => {
+      // A regional map stays within its box at the window's new size.
+      if (bounds) setView((v) => clampView(v));
+      drawSoon();
+    });
     ro.observe(box.current!);
     return () => ro.disconnect();
-  }, [drawSoon]);
+  }, [drawSoon, bounds, clampView]);
 
   // The wheel zooms around the cursor (native listener, so Ctrl+wheel and pinch do not zoom the page).
   useEffect(() => {
@@ -617,15 +666,16 @@ export function MapCanvas(props: Props) {
       const my = e.clientY - r.top;
       const speed = e.ctrlKey ? 0.01 : 0.0015;
       setView((v) => {
-        const min = Math.min(r.width / graph.width, r.height / graph.height) * 0.3;
+        // A regional map: no further out than its box fitted to the window.
+        const min = bounds ? fitScale(r.width, r.height, bounds) : Math.min(r.width / graph.width, r.height / graph.height) * 0.3;
         const scale = Math.max(min, Math.min(MAX_SCALE, v.scale * Math.exp(-e.deltaY * speed)));
         const k = scale / v.scale;
-        return { scale, x: mx - (mx - v.x) * k, y: my - (my - v.y) * k };
+        return clampView({ scale, x: mx - (mx - v.x) * k, y: my - (my - v.y) * k });
       });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [graph]);
+  }, [graph, bounds, clampView]);
 
   // Holding Space pans with the left button.
   useEffect(() => {
@@ -754,6 +804,14 @@ export function MapCanvas(props: Props) {
     // Working on the map lets go of any field in the side panel (which saves what was typed there), so keys like Delete reach the map.
     if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
     const p = toMap(e.clientX, e.clientY);
+    if (props.boxMode) {
+      const x = Math.max(0, Math.min(graph.width, p.x));
+      const y = Math.max(0, Math.min(graph.height, p.y));
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      drag.current = { kind: 'box', x: e.clientX, y: e.clientY, vx: 0, vy: 0 };
+      setBoxDraft({ x0: x, y0: y, x1: x, y1: y });
+      return;
+    }
     if (e.altKey) {
       const h = hoverAt(e.clientX, e.clientY);
       if (h) onPick(h);
@@ -925,8 +983,11 @@ export function MapCanvas(props: Props) {
       strokeLast.current = { x: p.x, y: p.y };
       return;
     }
-    if (d.kind === 'pan') setView((v) => ({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y }));
-    else if (d.kind === 'move-text' && d.id) {
+    if (d.kind === 'pan') setView((v) => clampView({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y }));
+    else if (d.kind === 'box') {
+      const p = toMap(e.clientX, e.clientY);
+      setBoxDraft((b) => (b ? { ...b, x1: Math.max(0, Math.min(graph.width, p.x)), y1: Math.max(0, Math.min(graph.height, p.y)) } : b));
+    } else if (d.kind === 'move-text' && d.id) {
       const p = toMap(e.clientX, e.clientY);
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 3) setMovingText({ id: d.id, x: p.x + (d.ox ?? 0), y: p.y + (d.oy ?? 0) });
     } else if (d.kind === 'deco' && d.id) {
@@ -957,6 +1018,15 @@ export function MapCanvas(props: Props) {
 
   const onPointerUp = () => {
     const d = drag.current;
+    if (d?.kind === 'box') {
+      drag.current = null;
+      const b = boxDraft;
+      setBoxDraft(null);
+      // A click (a box too small to see) chooses nothing.
+      if (!b || Math.abs(b.x1 - b.x0) * viewRef.current.scale < 6 || Math.abs(b.y1 - b.y0) * viewRef.current.scale < 6) props.onBox?.(null);
+      else props.onBox?.({ x: Math.min(b.x0, b.x1), y: Math.min(b.y0, b.y1), width: Math.abs(b.x1 - b.x0), height: Math.abs(b.y1 - b.y0) });
+      return;
+    }
     if (d?.kind === 'stroke') {
       if (erasing) props.onErase({ ids: [], autos: [] }, 'end');
       else props.onIconBrush([], 'end');
@@ -1053,7 +1123,7 @@ export function MapCanvas(props: Props) {
     if (riverMode) return riverTool === 'draw' || riverTool === 'route' ? 'edge' : null;
     if (cliffMode) return cliffTool === 'draw' ? 'edge' : null;
     if (roadMode) return roadTool === 'polygons' ? 'cell' : null;
-    if (textMode || decoMode || nodeMode) return null;
+    if (textMode || decoMode || nodeMode || props.boxMode) return null;
     return tool === 'fill' ? 'cell' : 'brush';
   })();
   // The outline of the cell under the cursor: its wiggly edges, as the map draws them.
@@ -1183,7 +1253,7 @@ export function MapCanvas(props: Props) {
     : [];
   const panning = tool === 'hand' || space;
   // A brush (painting, the icon brush, erasing) is shown by the polygons it works on, outlined, with no circle (Caleb, as Nortantis); the pointer is a crosshair.
-  const showBrush = cursor && !panning && !error && (erasing || iconBrushing || (!iconMode && !riverMode && !cliffMode && !roadMode && !decoMode && !textMode && !nodeMode && tool === 'brush'));
+  const showBrush = cursor && !panning && !error && !props.boxMode && (erasing || iconBrushing || (!iconMode && !riverMode && !cliffMode && !roadMode && !decoMode && !textMode && !nodeMode && tool === 'brush'));
   // The selected road (a dashed line along it), the stretch marked on it, and a freehand road being clicked out.
   const selectedRoadArt = roadMode && selectedRoad ? deriveRoads().find((d) => d.id === selectedRoad) : undefined;
   const selectedRoadLine = selectedRoadArt ? selectedRoadArt.line.map(([x, y]) => toScreen([x, y])).join(' ') : null;
@@ -1202,12 +1272,25 @@ export function MapCanvas(props: Props) {
     return t ? textOutline(measureContext(), t, graph.spacing).map(toScreen).join(' ') : null;
   })();
 
+  // A regional map's box, being dragged or chosen, with its size in km.
+  const areaShown = (() => {
+    if (!props.boxMode) return null;
+    const b = boxDraft ? { x: Math.min(boxDraft.x0, boxDraft.x1), y: Math.min(boxDraft.y0, boxDraft.y1), width: Math.abs(boxDraft.x1 - boxDraft.x0), height: Math.abs(boxDraft.y1 - boxDraft.y0) } : props.areaBox;
+    if (!b) return null;
+    const km = (u: number) => {
+      const v = u * kmPerUnit;
+      return v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(1);
+    };
+    return { l: view.x + b.x * view.scale, t: view.y + b.y * view.scale, w: b.width * view.scale, h: b.height * view.scale, label: `${km(b.width)} × ${km(b.height)} km` };
+  })();
+  const boxSize = { w: box.current?.clientWidth ?? 0, h: box.current?.clientHeight ?? 0 };
+
   return (
     <div
       ref={box}
       className="relative h-full w-full touch-none overflow-hidden select-none"
       style={{
-        cursor: panning ? (drag.current?.kind === 'pan' ? 'grabbing' : 'grab') : showBrush ? 'crosshair' : decoMode ? (decoTool === 'place' ? 'copy' : drag.current?.kind === 'deco' ? 'grabbing' : 'default') : roadMode ? (roadTool === 'select' ? 'default' : 'crosshair') : riverMode ? (riverTool === 'select' ? 'default' : 'crosshair') : cliffMode ? (cliffTool === 'select' ? 'default' : 'crosshair') : textMode ? (textTool === 'select' ? (drag.current?.kind === 'move-text' ? 'grabbing' : 'default') : 'text') : nodeMode ? (hoverItem ? 'pointer' : 'default') : iconMode ? (drag.current?.kind === 'icon' ? 'grabbing' : iconTool === 'select' ? 'default' : 'copy') : tool === 'fill' ? 'cell' : 'crosshair',
+        cursor: panning ? (drag.current?.kind === 'pan' ? 'grabbing' : 'grab') : showBrush || props.boxMode ? 'crosshair' : decoMode ? (decoTool === 'place' ? 'copy' : drag.current?.kind === 'deco' ? 'grabbing' : 'default') : roadMode ? (roadTool === 'select' ? 'default' : 'crosshair') : riverMode ? (riverTool === 'select' ? 'default' : 'crosshair') : cliffMode ? (cliffTool === 'select' ? 'default' : 'crosshair') : textMode ? (textTool === 'select' ? (drag.current?.kind === 'move-text' ? 'grabbing' : 'default') : 'text') : nodeMode ? (hoverItem ? 'pointer' : 'default') : iconMode ? (drag.current?.kind === 'icon' ? 'grabbing' : iconTool === 'select' ? 'default' : 'copy') : tool === 'fill' ? 'cell' : 'crosshair',
       }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -1228,14 +1311,24 @@ export function MapCanvas(props: Props) {
         data-testid="map-backdrop"
         data-look={whole?.style}
         style={{
-          width: whole ? graph.width * whole.scale : 0,
-          height: whole ? graph.height * whole.scale : 0,
-          transform: whole ? `translate(${view.x}px, ${view.y}px) scale(${view.scale / whole.scale})` : undefined,
+          width: whole ? (bounds?.width ?? graph.width) * whole.scale : 0,
+          height: whole ? (bounds?.height ?? graph.height) * whole.scale : 0,
+          transform: whole ? `translate(${view.x + (bounds?.x ?? 0) * view.scale}px, ${view.y + (bounds?.y ?? 0) * view.scale}px) scale(${view.scale / whole.scale})` : undefined,
           visibility: showWhole ? 'visible' : 'hidden',
         }}
       />
       <canvas ref={canvas} className="pointer-events-none absolute inset-0 h-full w-full origin-top-left" style={{ transform }} />
       <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" aria-hidden>
+        {areaShown && (
+          <g data-testid="area-box">
+            <path d={`M0,0H${boxSize.w}V${boxSize.h}H0Z M${areaShown.l},${areaShown.t}h${areaShown.w}v${areaShown.h}h${-areaShown.w}Z`} fill="#002657" fillOpacity={0.28} fillRule="evenodd" />
+            <rect x={areaShown.l} y={areaShown.t} width={areaShown.w} height={areaShown.h} fill="none" stroke="#fffaf0" strokeWidth={3} />
+            <rect x={areaShown.l} y={areaShown.t} width={areaShown.w} height={areaShown.h} fill="none" stroke="#002657" strokeWidth={1.5} strokeDasharray="6 4" />
+            <text x={areaShown.l + 6} y={areaShown.t - 8} fill="#002657" stroke="#fffaf0" strokeWidth={4} paintOrder="stroke" fontSize={13} fontWeight={600} data-testid="area-size">
+              {areaShown.label}
+            </text>
+          </g>
+        )}
         {hoverOutline && <polygon points={hoverOutline} fill="none" stroke="#fc3f3f" strokeWidth={1.6} strokeLinejoin="round" data-testid="hover-cell" />}
         {hoverBrush && (
           <g data-testid="hover-cells" data-count={hoverBrush.count}>

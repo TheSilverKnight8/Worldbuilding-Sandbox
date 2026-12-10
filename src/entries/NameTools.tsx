@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { cellAt } from '../lib/map/graph';
-import { nodesOf } from '../lib/map/nodes';
-import { getMap, updateEntry } from '../lib/store';
+import { placeOf } from '../lib/map/nodes';
+import { mapDataFor, updateEntry, useApp } from '../lib/store';
 import { KIND_LABEL } from '../lib/world/entries';
 import { NAME_KINDS, fitScore, fitWord, generateNames, languageFor, nameKindOf, rulesOf, type NameKind } from '../lib/world/names';
 import type { WorldDoc, WorldRecord } from '../lib/world/types';
@@ -70,15 +70,14 @@ export function LanguageNames({ entry }: { entry: WorldRecord }) {
   );
 }
 
-/** The culture painted on the map under an entry's first node (for a feature's name). */
+/** The culture painted under an entry's place (for a feature's name): its first node on the world map, else on the first regional map it is on. */
 function cultureUnder(doc: WorldDoc, entryId: string): string | null {
-  const data = getMap();
-  if (!doc.map || !data) return null;
-  const spot = nodesOf(doc.map, entryId)[0];
-  if (!spot) return null;
-  const c = cellAt(data.graph, spot.x, spot.y);
+  const place = placeOf(doc, entryId);
+  const data = place ? mapDataFor(place.key) : null;
+  if (!place || !data) return null;
+  const c = cellAt(data.graph, place.spot.x, place.spot.y);
   if (c < 0 || !data.land[c]) return null;
-  return doc.map.regions.culture.slots[data.regions.culture[c]] ?? null;
+  return place.map.regions.culture.slots[data.regions.culture[c]] ?? null;
 }
 
 /**
@@ -88,6 +87,8 @@ function cultureUnder(doc: WorldDoc, entryId: string): string | null {
  */
 export function NameFit({ entry, doc }: { entry: WorldRecord; doc: WorldDoc }) {
   const kind = nameKindOf(entry.kind);
+  // A regional map's data loads when first asked for; this draws again once it is in.
+  useApp((s) => s.mapsLoaded);
   const [picked, setPicked] = useState('');
   const [names, setNames] = useState<string[]>([]);
   const found = kind ? languageFor(doc, entry, (id) => cultureUnder(doc, id)) : null;

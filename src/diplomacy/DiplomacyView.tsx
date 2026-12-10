@@ -11,7 +11,7 @@ import { paperUrl } from '../lib/map/paper';
 import { regionMiddles } from '../lib/map/regions';
 import { MapRenderer, type View } from '../lib/map/render';
 import { wholeScene } from '../lib/map/scene';
-import { addStrand, deleteEntry, getMap, getMapVersion, updateEntry } from '../lib/store';
+import { addStrand, deleteEntry, getMapVersion, getWorldMap, updateEntry } from '../lib/store';
 import { colorOf } from '../lib/world/colors';
 import { KIND_LABEL, KIND_PLURAL, STRAND_TYPES, nameOf, readRef, readStrandType, relationsOf, strandLabel, type StrandType } from '../lib/world/entries';
 import type { WorldDoc } from '../lib/world/types';
@@ -158,8 +158,9 @@ export function DiplomacyView({ world }: { world: WorldDoc }) {
   const [rubber, setRubber] = useState<{ from: string; x: number; y: number } | null>(null);
   const drag = useRef<{ kind: 'pan' | 'link'; x: number; y: number; vx: number; vy: number; from?: string; moved: boolean } | null>(null);
 
+  // The web is over the world map, whichever map the Map view shows (Caleb: the diplomacy web stays on the world map).
   const map = world.map;
-  const data = getMap();
+  const data = getWorldMap();
   const version = getMapVersion();
 
   // The faded atlas under the web: the map as the renderer draws it, without text or overlays.

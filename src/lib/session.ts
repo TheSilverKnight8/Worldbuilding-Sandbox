@@ -65,3 +65,6 @@ export function setShownRegions(worldId: string, s: ShownRegions) {
 const routesFor = (worldId: string) => stored(`worldbuilding-sandbox:routes-shown:${worldId}`);
 export const routesShownFor = (worldId: string) => routesFor(worldId).get() !== 'off';
 export const setRoutesShown = (worldId: string, on: boolean) => routesFor(worldId).set(on ? 'on' : 'off');
+
+/** The map a world was last shown on (format 14: the world map or a regional map's key), remembered per world. */
+export const lastMapFor = (worldId: string) => stored(`worldbuilding-sandbox:last-map:${worldId}`);

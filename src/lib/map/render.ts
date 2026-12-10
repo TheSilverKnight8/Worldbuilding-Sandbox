@@ -179,7 +179,20 @@ export interface Scene {
   /** Decorations (Stage 8), over the icons and under the text; kmPerUnit measures the scale bars. */
   decorations?: { list: Decoration[]; kmPerUnit: number };
   noisy: NoisyEdges;
+  /** A regional map (a section of the world map): only this box is drawn, icons included, and framed. */
+  bounds?: Bounds;
 }
+
+/** A box on the map, in map units. */
+export interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The part of the map drawn: its bounds, or all of it. */
+export const boundsOf = (scene: Pick<Scene, 'graph' | 'bounds'>): Bounds => scene.bounds ?? { x: 0, y: 0, width: scene.graph.width, height: scene.graph.height };
 
 /**
  * The elevation overlay: land colored by height (covering the biome colors while it is on,
@@ -282,8 +295,9 @@ export class MapRenderer {
     sea.addPath(land);
 
     ctx.save();
+    const b = boundsOf(scene);
     const rect = new Path2D();
-    rect.rect(0, 0, g.width, g.height);
+    rect.rect(b.x, b.y, b.width, b.height);
     ctx.clip(rect);
     if (style === 'atlas') this.drawAtlas(view, dpr, scene, land, shore, sea, quick);
     else this.drawPainterly(view, dpr, scene, land, shore, sea, quick);
@@ -298,6 +312,7 @@ export class MapRenderer {
 
     if (scene.regions?.length) {
       ctx.save();
+      ctx.clip(rect);
       ctx.clip(land, 'evenodd');
       this.drawRegions(ctx, view, dpr, scene, style);
       ctx.restore();
@@ -306,6 +321,7 @@ export class MapRenderer {
     if (scene.rivers.length) {
       // Rivers stop at the shore: they are drawn on land only (so also not across a lake).
       ctx.save();
+      ctx.clip(rect);
       ctx.clip(land, 'evenodd');
       this.drawRivers(ctx, view, dpr, scene, style);
       ctx.restore();
@@ -318,7 +334,7 @@ export class MapRenderer {
       ctx.restore();
     }
 
-    this.drawIcons(view, dpr, scene, style, quick);
+    this.drawIcons(view, dpr, scene, style, quick, scene.bounds ? rect : null);
 
     // Decorations over the icons.
     if (scene.decorations?.list.length) {
@@ -341,8 +357,9 @@ export class MapRenderer {
     // Frame.
     ctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
     ctx.strokeStyle = style === 'atlas' ? ATLAS.ink : PAINTERLY.frameColor;
-    ctx.lineWidth = Math.max(ATLAS.frame, 1.5 / s);
-    ctx.strokeRect(0, 0, g.width, g.height);
+    // A regional map's frame stays 2 pixels wide on screen: its box is always in view, zoomed far in.
+    ctx.lineWidth = scene.bounds ? (2 * dpr) / s : Math.max(ATLAS.frame, 1.5 / s);
+    ctx.strokeRect(b.x, b.y, b.width, b.height);
   }
 
   private paper(ctx: CanvasRenderingContext2D) {
@@ -569,10 +586,11 @@ export class MapRenderer {
    * size and back each time.
    */
   drawWhole(target: HTMLCanvasElement, scene: Scene, style: MapStyle, scale: number) {
-    const g = scene.graph;
+    // The part of the map drawn (a regional map's box), from its top left corner.
+    const b = boundsOf(scene);
     const dpr = window.devicePixelRatio || 1;
-    const width = Math.max(1, Math.round(g.width * scale * dpr));
-    const height = Math.max(1, Math.round(g.height * scale * dpr));
+    const width = Math.max(1, Math.round(b.width * scale * dpr));
+    const height = Math.max(1, Math.round(b.height * scale * dpr));
     const { canvas, ctx, layer, lctx } = this;
     this.wholeLayer ??= document.createElement('canvas');
     this.canvas = target;
@@ -581,7 +599,7 @@ export class MapRenderer {
     this.lctx = this.wholeLayer.getContext('2d')!;
     this.behind = true;
     try {
-      this.draw({ x: 0, y: 0, scale }, scene, style, false, { width, height, dpr });
+      this.draw({ x: -b.x * scale, y: -b.y * scale, scale }, scene, style, false, { width, height, dpr });
     } finally {
       this.canvas = canvas;
       this.ctx = ctx;
@@ -1194,7 +1212,7 @@ export class MapRenderer {
    * elevation overlay on, the layer goes on half see-through, so the height colors show under
    * the mountains. Icons too small to read at this zoom are left out.
    */
-  private drawIcons(view: View, dpr: number, scene: Scene, style: MapStyle, quick: boolean) {
+  private drawIcons(view: View, dpr: number, scene: Scene, style: MapStyle, quick: boolean, clip: Path2D | null) {
     // While a brush stroke is under way, icons under 8 pixels wide are left out (they come back when it ends), so painting stays quick.
     const smallest = quick ? 8 : 0;
     if (!scene.icons.length && !scene.cliffs.length && !scene.roads?.length) return;
@@ -1227,6 +1245,12 @@ export class MapRenderer {
     if (scene.roads?.length) this.drawPortals(ctx, view, dpr, scene, style);
     const main = this.ctx;
     main.save();
+    // A regional map: the icons too stop at its box (Caleb), however far their drawings reach.
+    if (clip) {
+      const s = view.scale * dpr;
+      main.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
+      main.clip(clip);
+    }
     main.setTransform(1, 0, 0, 1, 0, 0);
     if (scene.overlay) main.globalAlpha = OVERLAY.iconAlpha;
     main.drawImage(this.layer, 0, 0);

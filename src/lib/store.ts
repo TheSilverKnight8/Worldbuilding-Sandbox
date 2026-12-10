@@ -12,7 +12,10 @@ import { DEFAULT_LAND_ELEVATION } from './map/terrain';
 import { newSeed } from './rng';
 import { FORMAT_VERSION, download, emptyRegions, exportFile, exportFileName, readExportFile, readWorld } from './world/format';
 import { KIND_LABEL, linksIn, withoutRef, type EntryKind } from './world/entries';
-import { metaOf,  type BiomeFields, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type River, type Road, type Decoration, type RegionLayer, REGION_LAYERS, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
+import { WORLD_MAP, mapInfoOf, withEveryMap, withMapInfo } from './world/maps';
+import { lastMapFor } from './session';
+import { checkBox, sectionItems, type RegionBox } from './map/regional';
+import { metaOf, type BiomeFields, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type RegionalMap, type River, type Road, type Decoration, type RegionLayer, REGION_LAYERS, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
 
 export interface SaveStatus {
   state: 'saved' | 'saving' | 'error';
@@ -45,6 +48,12 @@ export interface AppState {
   storage: StorageInfo;
   /** A message about the open world, shown until dismissed. */
   notice: string | null;
+  /** The map shown (format 14): WORLD_MAP, or a regional map's key. */
+  mapKey: string;
+  /** Goes up each time a map's data finishes loading (for views that read a map other than the one shown). */
+  mapsLoaded: number;
+  /** A regional map is being made: its box is being chosen on the world map. */
+  makingRegional: boolean;
 }
 
 let state: AppState = {
@@ -54,6 +63,9 @@ let state: AppState = {
   save: { state: 'saved' },
   storage: { persisted: null, usage: null },
   notice: null,
+  mapKey: WORLD_MAP,
+  mapsLoaded: 0,
+  makingRegional: false,
 };
 
 export function dismissNotice() {
@@ -127,7 +139,7 @@ const FULL = `There are already ${MAX_WORLDS} worlds, the most the app holds. De
 export async function createWorld(name: string): Promise<Result<string>> {
   if (state.worlds.length >= MAX_WORLDS) return { ok: false, reason: FULL, full: true };
   const now = new Date().toISOString();
-  const doc: WorldDoc = { id: newId(), name: name.trim() || 'Untitled world', createdAt: now, updatedAt: now, records: {}, map: null };
+  const doc: WorldDoc = { id: newId(), name: name.trim() || 'Untitled world', createdAt: now, updatedAt: now, records: {}, map: null, regionalMaps: [] };
   try {
     await writeWorld(metaOf(doc), { id: doc.id, version: FORMAT_VERSION, doc });
   } catch (e) {
@@ -199,7 +211,9 @@ export async function openWorld(id: string) {
       unlock();
       return set({ open: { kind: 'missing', id } });
     }
-    const parsed = readWorld(stored.doc, stored.version);
+    const whole = await withItems(id, stored.doc);
+    if (stale()) return;
+    const parsed = readWorld(whole.doc, stored.version);
     if (!parsed.ok) {
       unlock();
       return set({ open: { kind: 'error', id, message: parsed.reason } });
@@ -210,19 +224,20 @@ export async function openWorld(id: string) {
     if (world.map) {
       const loaded = await loadMap(id, world.map);
       if (stale()) return;
-      if (loaded) mapData = loaded.data;
+      if (loaded) loadedMaps.set(WORLD_MAP, loaded.data);
       else {
         // The map's stored data is unreadable. Show the setup screen rather than a broken map.
         world = { ...world, map: null };
         lostMap = true;
       }
       if (loaded?.reset) {
-        layersDirty = true;
+        dirtyLayers.add(WORLD_MAP);
         lostMap = true;
       }
     }
     // Rivers follow polygon borders: ones saved before that (or with a gap) are fitted to this map's borders.
     let riversFitted = false;
+    const mapData = loadedMaps.get(WORLD_MAP);
     if (world.map && mapData && world.map.rivers.length) {
       const fit = fitRivers(mapData.graph, mapData.land, world.map.rivers);
       if (fit.changed) {
@@ -244,11 +259,25 @@ export async function openWorld(id: string) {
       world = { ...s.doc, map: s.map };
       seeded = true;
     }
-    set({ open: { kind: 'ready', world }, save: { state: 'saved' } });
+    set({ open: { kind: 'ready', world }, save: { state: 'saved' }, mapKey: WORLD_MAP, makingRegional: false });
     emitMap('all');
+    // The regional maps' items read from their own blobs are saved as they are. Those that were not
+    // (in the record, from an imported file; or unreadable), and all of them when the world was
+    // saved in an older format, are written to their blobs at the next save.
+    let itemsToWrite = false;
+    for (const r of world.regionalMaps) {
+      if (stored.version === FORMAT_VERSION && whole.fromBlob.has(r.id)) savedItems.set(r.id, itemsOf(r.map));
+      else itemsToWrite = true;
+    }
     // A world saved by an older version of the app is saved again in the current format.
-    if (stored.version < FORMAT_VERSION || lostMap || seeded || riversFitted) markDirty();
-    if (lostMap) set({ notice: 'Part of this map’s stored data could not be read and was reset.' });
+    if (stored.version < FORMAT_VERSION || lostMap || seeded || riversFitted || itemsToWrite) markDirty();
+    const notices: string[] = [];
+    if (lostMap) notices.push('Part of this map’s stored data could not be read and was reset.');
+    if (whole.lost) notices.push(`The icons, rivers, roads and text of ${whole.lost === 1 ? 'a regional map' : `${whole.lost} regional maps`} could not be read.`);
+    if (notices.length) set({ notice: notices.join(' ') });
+    // The map shown last time, if it was a regional map that is still there.
+    const last = lastMapFor(id).get();
+    if (last && last !== WORLD_MAP && world.regionalMaps.some((r) => r.id === last)) await openMap(last);
   } catch (e) {
     if (stale()) return;
     unlock();
@@ -260,9 +289,11 @@ export async function closeWorld() {
   openToken++;
   await flushSaves();
   unlock();
-  mapData = null;
-  layersDirty = false;
-  if (state.open.kind !== 'none') set({ open: { kind: 'none' }, notice: null });
+  loadedMaps.clear();
+  loadingMaps.clear();
+  dirtyLayers.clear();
+  savedItems.clear();
+  if (state.open.kind !== 'none') set({ open: { kind: 'none' }, notice: null, mapKey: WORLD_MAP, makingRegional: false });
 }
 
 /** Changes the open world. Every change goes through here, and saves by itself. */
@@ -303,27 +334,31 @@ export function flushSaves(): Promise<void> {
   const o = state.open;
   if (!dirty || o.kind !== 'ready') return Promise.resolve();
   const doc = o.world;
-  // The map's land and biomes save with the doc, in the same transaction, when they changed.
+  // Each map's land, biomes, elevation and regions save with the doc, in the same transaction, when they changed.
   const blobs: WorldBlob[] = [];
-  const withLayers = layersDirty && mapData !== null && doc.map !== null;
-  if (withLayers && mapData && doc.map) {
-    const type = 'application/octet-stream';
-    blobs.push({ worldId: doc.id, id: doc.map.landBlob, type, data: landToBlob(mapData.land) });
-    blobs.push({ worldId: doc.id, id: doc.map.biomeBlob, type, data: landToBlob(mapData.biome) });
-    blobs.push({ worldId: doc.id, id: doc.map.elevationBlob, type, data: elevationToBlob(mapData.elevation) });
-    for (const layer of REGION_LAYERS) blobs.push({ worldId: doc.id, id: doc.map.regions[layer].blob, type, data: regionToBlob(mapData.regions[layer]) });
+  const saved = [...dirtyLayers];
+  for (const key of saved) {
+    const data = loadedMaps.get(key);
+    const info = mapInfoOf(doc, key);
+    if (data && info) blobs.push(...layerBlobs(doc.id, info, data));
   }
+  // The regional maps' items go in their own blobs, those changed since the last save only.
+  const items = changedItems(doc);
+  for (const c of items) blobs.push(c.blob);
   dirty = false;
-  layersDirty = false;
+  dirtyLayers.clear();
+  savingLayers = new Set(saved);
   flushing = (async () => {
     try {
-      await saveWorld(metaOf(doc), { id: doc.id, version: FORMAT_VERSION, doc }, blobs);
+      await saveWorld(metaOf(doc), { id: doc.id, version: FORMAT_VERSION, doc: storedForm(doc) }, blobs);
+      for (const c of items) savedItems.set(c.id, c.refs);
       set({ save: { state: dirty ? 'saving' : 'saved' } });
     } catch (e) {
       dirty = true;
-      if (withLayers) layersDirty = true;
+      for (const key of saved) dirtyLayers.add(key);
       set({ save: { state: 'error', message: storageMessage(e) } });
     } finally {
+      savingLayers = new Set();
       flushing = null;
     }
   })();
@@ -334,6 +369,87 @@ export function hasUnsavedChanges() {
   return dirty || flushing !== null;
 }
 
+// ---------------------------------------------------------------- regional maps' items, stored apart
+
+// A regional map's icons, rivers, cliffs, text, roads and decorations are a copy of the world
+// map's, and on a dense world map they are large. They are stored apart from the world's record
+// (Caleb, after size testing): each regional map's in a blob of its own, written when the regional
+// map is made and again only when they change (an entry deleted takes its links off), so a save
+// stays as quick with many regional maps as with none. In the record a regional map has them
+// left out and the blob's ID (`itemsBlob`); they are put back before the world is read
+// (`withItems`), so the world is upgraded whole, and an exported file has them in the world as
+// before. They are always written with the record in the format it is saved in.
+
+const ITEM_FIELDS = ['icons', 'hiddenAuto', 'rivers', 'cliffs', 'texts', 'roads', 'decorations'] as const;
+
+/** The blob a regional map's items are stored in. */
+const itemsBlobOf = (map: MapInfo) => `${map.landBlob}-items`;
+
+/** Each regional map's items as last saved (the lists themselves: a change to one makes a new list). */
+const savedItems = new Map<string, unknown[]>();
+
+const itemsOf = (map: MapInfo): unknown[] => ITEM_FIELDS.map((f) => map[f]);
+
+/** The regional maps whose items changed since they were last saved, with their blobs. */
+function changedItems(doc: WorldDoc) {
+  const out: { id: string; refs: unknown[]; blob: WorldBlob }[] = [];
+  for (const r of doc.regionalMaps) {
+    const refs = itemsOf(r.map);
+    const last = savedItems.get(r.id);
+    if (last && last.every((v, i) => v === refs[i])) continue;
+    const body: Record<string, unknown> = { version: FORMAT_VERSION };
+    ITEM_FIELDS.forEach((f, i) => (body[f] = refs[i]));
+    out.push({ id: r.id, refs, blob: { worldId: doc.id, id: itemsBlobOf(r.map), type: 'application/json', data: new Blob([JSON.stringify(body)], { type: 'application/json' }) } });
+  }
+  return out;
+}
+
+/** The world as it is stored: its regional maps without their items, which are in their blobs. */
+function storedForm(doc: WorldDoc): unknown {
+  if (!doc.regionalMaps.length) return doc;
+  return {
+    ...doc,
+    regionalMaps: doc.regionalMaps.map((r) => {
+      const map: Partial<MapInfo> = { ...r.map };
+      for (const f of ITEM_FIELDS) delete map[f];
+      return { ...r, map, itemsBlob: itemsBlobOf(r.map) };
+    }),
+  };
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * A world as stored, with each regional map's items put back from its blob, ready to read. Also
+ * the IDs of those blobs, the regional maps whose items came from them, and how many could not
+ * be read (left without items).
+ */
+async function withItems(worldId: string, raw: unknown) {
+  const blobs = new Set<string>();
+  const fromBlob = new Set<string>();
+  let lost = 0;
+  if (!isObj(raw) || !Array.isArray(raw.regionalMaps)) return { doc: raw, blobs, fromBlob, lost };
+  const regionalMaps = await Promise.all(
+    raw.regionalMaps.map(async (item: unknown) => {
+      if (!isObj(item) || !isObj(item.map) || typeof item.itemsBlob !== 'string') return item;
+      blobs.add(item.itemsBlob);
+      try {
+        const b = await getBlob(worldId, item.itemsBlob);
+        const v: unknown = b ? JSON.parse(await b.data.text()) : null;
+        if (!isObj(v)) throw new Error('unreadable');
+        const map = { ...item.map };
+        for (const f of ITEM_FIELDS) map[f] = v[f];
+        if (typeof item.id === 'string') fromBlob.add(item.id);
+        return { ...item, map };
+      } catch {
+        lost++;
+        return item;
+      }
+    }),
+  );
+  return { doc: { ...raw, regionalMaps }, blobs, fromBlob, lost };
+}
+
 // ---------------------------------------------------------------- export and import
 
 export async function exportWorld(id: string): Promise<Result> {
@@ -342,9 +458,11 @@ export async function exportWorld(id: string): Promise<Result> {
   try {
     const stored = await readDoc(id);
     if (!stored) return { ok: false, reason: 'The world was not found in storage.' };
-    const parsed = readWorld(stored.doc, stored.version);
+    // The regional maps' items go back in the world in the file, and their blobs are left out.
+    const whole = await withItems(id, stored.doc);
+    const parsed = readWorld(whole.doc, stored.version);
     if (!parsed.ok) return { ok: false, reason: parsed.reason };
-    const blobs = await listBlobs(id);
+    const blobs = (await listBlobs(id)).filter((b) => !whole.blobs.has(b.id));
     download(await exportFile(parsed.data, blobs), exportFileName(parsed.data.name));
     return { ok: true, value: undefined };
   } catch (e) {
@@ -392,18 +510,53 @@ export interface MapData {
   regions: Record<RegionLayer, Uint16Array>;
 }
 
-let mapData: MapData | null = null;
-/** The land or biomes changed since the last save. */
-let layersDirty = false;
+/** The maps loaded so far, by key (format 14): the world map always, once the world opens; a regional map once shown or read. */
+const loadedMaps = new Map<string, MapData>();
+/** Regional maps being loaded, so each is loaded once. */
+const loadingMaps = new Map<string, Promise<MapData | null>>();
+/** The maps whose land, biomes, elevation or regions changed since the last save. */
+const dirtyLayers = new Set<string>();
+/** The maps whose land, biomes, elevation or regions are being saved (put back in dirtyLayers if the save fails). */
+let savingLayers = new Set<string>();
+
+/** A map's grids, as blobs to store. */
+function layerBlobs(worldId: string, info: MapInfo, data: MapData): WorldBlob[] {
+  const type = 'application/octet-stream';
+  const out: WorldBlob[] = [
+    { worldId, id: info.landBlob, type, data: landToBlob(data.land) },
+    { worldId, id: info.biomeBlob, type, data: landToBlob(data.biome) },
+    { worldId, id: info.elevationBlob, type, data: elevationToBlob(data.elevation) },
+  ];
+  for (const layer of REGION_LAYERS) out.push({ worldId, id: info.regions[layer].blob, type, data: regionToBlob(data.regions[layer]) });
+  return out;
+}
 
 /** 'land': cells changed land or water. 'biome': cells changed biome. 'elevation': the painted elevation changed. 'regions': cells changed region. 'all': a different map (opened, set up, closed) or a biome deleted. */
 export type MapChange = 'land' | 'biome' | 'elevation' | 'regions' | 'all';
 type MapListener = (change: MapChange) => void;
 const mapListeners = new Set<MapListener>();
 
-/** The open world's map data, or null when it has no map. */
-export function getMap() {
-  return mapData;
+/** The data of the map shown (the world map or a regional map), or null when there is none. */
+export function getMap(): MapData | null {
+  return loadedMaps.get(state.mapKey) ?? null;
+}
+
+/** The world map's data, whichever map is shown (the diplomacy web and the timeline are on the world map). */
+export function getWorldMap(): MapData | null {
+  return loadedMaps.get(WORLD_MAP) ?? null;
+}
+
+/** A map's data if it is loaded; otherwise starts loading it (state.mapsLoaded goes up when it is ready) and returns null. */
+export function mapDataFor(key: string): MapData | null {
+  const data = loadedMaps.get(key);
+  if (data) return data;
+  void ensureMap(key);
+  return null;
+}
+
+/** The description of the map shown, in the open world. */
+export function shownMapInfo(doc: WorldDoc): MapInfo | null {
+  return mapInfoOf(doc, state.mapKey);
 }
 
 /** Goes up every time the map data changes in place (a dab of paint, an undo), for caches of what is worked out from it. */
@@ -423,10 +576,227 @@ export function emitMap(change: MapChange) {
   for (const fn of mapListeners) fn(change);
 }
 
-/** A painting step (stroke, fill, undo) is finished: save the land and biomes. */
+/** A painting step (stroke, fill, undo) is finished: save the map's land, biomes and the rest. */
 export function mapEdited() {
-  layersDirty = true;
+  dirtyLayers.add(state.mapKey);
   updateWorld((d) => ({ ...d }));
+}
+
+/** Loads a regional map's data (once), clearing out what was deleted while it was not loaded. */
+function ensureMap(key: string): Promise<MapData | null> {
+  const have = loadedMaps.get(key);
+  if (have) return Promise.resolve(have);
+  const busy = loadingMaps.get(key);
+  if (busy) return busy;
+  const doc = openDoc();
+  const info = doc ? mapInfoOf(doc, key) : null;
+  if (!doc || !info) return Promise.resolve(null);
+  const token = openToken;
+  const job = (async () => {
+    try {
+      const loaded = await loadMap(doc.id, info);
+      if (token !== openToken || !loaded) return null;
+      loadedMaps.set(key, loaded.data);
+      if (loaded.reset) dirtyLayers.add(key);
+      scrubDeleted(key, loaded.data);
+      set({ mapsLoaded: state.mapsLoaded + 1 });
+      return loaded.data;
+    } catch {
+      return null;
+    } finally {
+      loadingMaps.delete(key);
+    }
+  })();
+  loadingMaps.set(key, job);
+  return job;
+}
+
+/**
+ * A map just loaded: a biome, nation, culture or faction deleted while it was not loaded is still
+ * in its slots. Its cells go back to none and its slot is freed, as on the maps that were loaded.
+ */
+function scrubDeleted(key: string, data: MapData) {
+  const doc = openDoc();
+  const info = doc ? mapInfoOf(doc, key) : null;
+  if (!doc || !info) return;
+  const gone = (id: string | null, kind: string) => !!id && doc.records[id]?.kind !== kind;
+  let next = info;
+  info.biomeSlots.forEach((id, slot) => {
+    if (slot === 0 || !gone(id, 'biome')) return;
+    for (let i = 0; i < data.biome.length; i++) if (data.biome[i] === slot) data.biome[i] = 0;
+    const slots = [...next.biomeSlots];
+    slots[slot] = null;
+    next = { ...next, biomeSlots: slots };
+  });
+  for (const layer of REGION_LAYERS)
+    info.regions[layer].slots.forEach((id, slot) => {
+      if (slot === 0 || !gone(id, layer)) return;
+      const v = data.regions[layer];
+      for (let i = 0; i < v.length; i++) if (v[i] === slot) v[i] = 0;
+      const slots = [...next.regions[layer].slots];
+      slots[slot] = null;
+      next = { ...next, regions: { ...next.regions, [layer]: { ...next.regions[layer], slots } } };
+    });
+  if (next === info) return;
+  dirtyLayers.add(key);
+  updateWorld((d) => withMapInfo(d, key, () => next));
+}
+
+/** Shows another map of the open world (the world map, or a regional map), loading it first if needed. */
+export async function openMap(key: string): Promise<Result> {
+  const doc = openDoc();
+  if (!doc) return { ok: false, reason: 'No world is open.' };
+  if (key === state.mapKey) return { ok: true, value: undefined };
+  if (!mapInfoOf(doc, key)) return { ok: false, reason: 'That map is not in this world.' };
+  const data = await ensureMap(key);
+  const now = openDoc();
+  if (!now || now.id !== doc.id) return { ok: false, reason: 'The world was closed.' };
+  if (!data) {
+    set({ notice: 'This map’s stored data could not be read.' });
+    return { ok: false, reason: 'This map’s stored data could not be read.' };
+  }
+  // A regional map's box is chosen on the world map: showing another map stops choosing it.
+  set({ mapKey: key, ...(key !== WORLD_MAP ? { makingRegional: false } : {}) });
+  lastMapFor(doc.id).set(key === WORLD_MAP ? null : key);
+  // Only the world map and the map shown stay loaded (Caleb, after size testing); another is read again when needed. One not saved yet stays until it is.
+  for (const k of [...loadedMaps.keys()]) if (k !== WORLD_MAP && k !== key && !dirtyLayers.has(k) && !savingLayers.has(k)) loadedMaps.delete(k);
+  emitMap('all');
+  return { ok: true, value: undefined };
+}
+
+/** Renames a regional map. An empty name keeps the old one. */
+export function renameRegionalMap(key: string, name: string) {
+  const next = name.trim();
+  if (!next) return;
+  updateWorld((d) => {
+    const i = d.regionalMaps.findIndex((r) => r.id === key);
+    if (i < 0 || d.regionalMaps[i].name === next) return d;
+    const regionalMaps = [...d.regionalMaps];
+    regionalMaps[i] = { ...regionalMaps[i], name: next };
+    return { ...d, regionalMaps };
+  });
+}
+
+/** Deletes a regional map and its stored data. Entries linked to its icons and text keep their other places. */
+export async function deleteRegionalMap(key: string) {
+  const doc = openDoc();
+  const r = doc?.regionalMaps.find((m) => m.id === key);
+  if (!doc || !r) return;
+  if (state.mapKey === key) await openMap(WORLD_MAP);
+  loadedMaps.delete(key);
+  dirtyLayers.delete(key);
+  updateWorld((d) => ({ ...d, regionalMaps: d.regionalMaps.filter((m) => m.id !== key) }));
+  await flushSaves();
+  savedItems.delete(key);
+  const m = r.map;
+  // Its polygons are the world map's, kept for both (and for the other regional maps).
+  const shared = new Set([doc.map?.graphBlob, ...doc.regionalMaps.filter((o) => o.id !== key).map((o) => o.map.graphBlob)]);
+  const ids = [m.graphBlob, m.landBlob, m.biomeBlob, m.elevationBlob, ...REGION_LAYERS.map((l) => m.regions[l].blob), itemsBlobOf(m)].filter((id) => !shared.has(id));
+  for (const id of ids) await deleteBlob(doc.id, id).catch(() => undefined);
+  void refreshStorage();
+}
+
+/**
+ * A regional map ready to keep (a section of the world map, on its polygons): its name, the box,
+ * its stored description without the blob IDs (filled in here), and its data.
+ */
+export interface RegionalDraft {
+  name: string;
+  from: RegionalMap['from'];
+  map: Omit<MapInfo, 'cellCount' | 'graphBlob' | 'landBlob' | 'biomeBlob' | 'elevationBlob' | 'regions'> & { regionSlots: Record<RegionLayer, (string | null)[]> };
+  data: MapData;
+}
+
+/**
+ * Keeps a regional map in the open world. Its polygons are the world map's (stored once, for
+ * both: a world map's polygons never change); the rest saves with the world. Returns its key.
+ */
+export async function addRegionalMap(draft: RegionalDraft): Promise<Result<string>> {
+  const doc = openDoc();
+  if (!doc) return { ok: false, reason: 'No world is open.' };
+  if (!doc.map) return { ok: false, reason: 'A regional map is made from the world map, and this world has none yet.' };
+  if (draft.data.graph.cellCount !== doc.map.cellCount) return { ok: false, reason: 'A regional map is on the world map’s polygons.' };
+  const worldId = doc.id;
+  const id = newId();
+  const landBlob = newId();
+  const { regionSlots, ...rest } = draft.map;
+  const regions = emptyRegions(landBlob);
+  for (const l of REGION_LAYERS) regions[l] = { ...regions[l], slots: [null, ...regionSlots[l].slice(1)] };
+  const info: MapInfo = {
+    ...rest,
+    cellCount: doc.map.cellCount,
+    graphBlob: doc.map.graphBlob,
+    landBlob,
+    biomeBlob: `${landBlob}-biomes`,
+    elevationBlob: `${landBlob}-elevation`,
+    regions,
+  };
+  // Its own copy of the polygons in memory (as when it is loaded), so the screen takes it for another map.
+  const graph = await graphFromBlob(graphToBlob(draft.data.graph));
+  if (!graph) return { ok: false, reason: 'The world map’s polygons could not be read.' };
+  if (openDoc()?.id !== worldId) return { ok: false, reason: 'The world was closed.' };
+  loadedMaps.set(id, { ...draft.data, graph });
+  dirtyLayers.add(id);
+  updateWorld((d) => ({ ...d, regionalMaps: [...d.regionalMaps, { id, name: draft.name.trim() || 'Regional map', createdAt: new Date().toISOString(), from: draft.from, map: info }] }));
+  // A biome or region entry deleted while the map was being made leaves no trace on it.
+  scrubDeleted(id, draft.data);
+  set({ mapsLoaded: state.mapsLoaded + 1 });
+  return { ok: true, value: id };
+}
+
+/** Starts making a regional map: the world map is shown, to choose its box on. */
+export async function startRegional(): Promise<Result> {
+  const doc = openDoc();
+  if (!doc?.map) return { ok: false, reason: 'A regional map is made from the world map, and this world has none yet.' };
+  const r = await openMap(WORLD_MAP);
+  if (!r.ok) return r;
+  set({ makingRegional: true });
+  return { ok: true, value: undefined };
+}
+
+/** Stops making a regional map (kept or not). */
+export function endRegional() {
+  if (state.makingRegional) set({ makingRegional: false });
+}
+
+/**
+ * Makes a regional map of `box` on the world map (a section of it, as it is now: Caleb), names
+ * it, and shows it.
+ */
+export async function makeRegionalMap(name: string, box: RegionBox): Promise<Result<string>> {
+  const doc = openDoc();
+  const m = doc?.map;
+  const data = getWorldMap();
+  if (!m || !data) return { ok: false, reason: 'This world has no world map.' };
+  const problem = checkBox(m, box);
+  if (problem) return { ok: false, reason: problem };
+  const r = await addRegionalMap({
+    name,
+    from: { x: box.x, y: box.y, width: box.width, height: box.height },
+    map: {
+      widthKm: m.widthKm,
+      heightKm: m.heightKm,
+      width: m.width,
+      height: m.height,
+      seed: m.seed,
+      biomeSlots: [...m.biomeSlots],
+      biomesSeeded: m.biomesSeeded,
+      ...sectionItems(m, data.graph, box),
+      regionSlots: { nation: [...m.regions.nation.slots], culture: [...m.regions.culture.slots], faction: [...m.regions.faction.slots] },
+    },
+    data: {
+      graph: data.graph,
+      land: data.land.slice(),
+      biome: data.biome.slice(),
+      elevation: data.elevation.slice(),
+      regions: { nation: data.regions.nation.slice(), culture: data.regions.culture.slice(), faction: data.regions.faction.slice() },
+    },
+  });
+  if (!r.ok) return r;
+  endRegional();
+  const shown = await openMap(r.value);
+  if (!shown.ok) return shown;
+  return r;
 }
 
 async function loadMap(worldId: string, m: MapInfo): Promise<{ data: MapData; reset: boolean } | null> {
@@ -537,14 +907,14 @@ export async function setupMap(widthKm: number, heightKm: number, draft?: MapDra
     const slotOf = GEN_BIOMES.map((name) => seeded.map.biomeSlots.findIndex((id, i) => i > 0 && !!id && seeded.doc.records[id]?.kind === 'biome' && seeded.doc.records[id].name === name));
     draft.generated.biome.forEach((b, c) => (biome[c] = b ? Math.max(0, slotOf[b - 1]) : 0));
   }
-  mapData = {
+  loadedMaps.set(WORLD_MAP, {
     graph,
     land: draft ? draft.generated.land.slice() : new Uint8Array(graph.cellCount),
     biome,
     elevation: draft ? draft.generated.elevation.slice() : new Int16Array(graph.cellCount),
     regions: { nation: new Uint16Array(graph.cellCount), culture: new Uint16Array(graph.cellCount), faction: new Uint16Array(graph.cellCount) },
-  };
-  layersDirty = true;
+  });
+  dirtyLayers.add(WORLD_MAP);
   updateWorld(() => ({ ...seeded.doc, map: draft ? { ...seeded.map, icons: draft.generated.icons, rivers: draft.generated.rivers, cliffs: draft.generated.cliffs } : seeded.map }));
   emitMap('all');
   return { ok: true, value: undefined };
@@ -559,13 +929,15 @@ export function addBiome(name: string, color: string, icons: IconSet): Result<st
   if (!doc) return { ok: false, reason: 'No world is open.' };
   if (Object.values(doc.records).filter((r) => r.kind === 'biome').length >= MAX_BIOMES) return { ok: false, reason: `A world can hold up to ${MAX_BIOMES} biomes.` };
   const r = biomeRecord(name.trim() || 'New biome', color, icons);
-  let map = doc.map;
-  if (map) {
-    const s = slotFor(map, r.id);
-    if (!s) return { ok: false, reason: `A world can hold up to ${MAX_BIOMES} biomes.` };
-    map = s.map;
-  }
-  updateWorld((d) => ({ ...d, records: { ...d.records, [r.id]: r }, map }));
+  // A slot on every map, so it can be painted on any of them.
+  let full = false;
+  const next = withEveryMap(doc, (m) => {
+    const s = slotFor(m, r.id);
+    if (!s) full = true;
+    return s ? s.map : m;
+  });
+  if (full) return { ok: false, reason: `A world can hold up to ${MAX_BIOMES} biomes.` };
+  updateWorld(() => ({ ...next, records: { ...next.records, [r.id]: r } }));
   return { ok: true, value: r.id };
 }
 
@@ -581,22 +953,23 @@ export function updateBiome(id: string, patch: { name?: string } & Partial<Biome
 export function deleteBiome(id: string) {
   const doc = openDoc();
   if (!doc?.records[id]) return;
-  let map = doc.map;
-  if (map && mapData) {
+  // On the maps loaded, its cells go back to no biome and its slot is freed. A map not loaded keeps
+  // the slot until it is next loaded (scrubDeleted), so the slot is not given to another biome first.
+  const next = withEveryMap(doc, (map, key) => {
+    const data = loadedMaps.get(key);
     const slot = map.biomeSlots.indexOf(id);
-    if (slot > 0) {
-      const b = mapData.biome;
-      for (let i = 0; i < b.length; i++) if (b[i] === slot) b[i] = 0;
-      const slots = [...map.biomeSlots];
-      slots[slot] = null;
-      map = { ...map, biomeSlots: slots };
-      layersDirty = true;
-    }
-  }
-  updateWorld((d) => {
-    const records = { ...d.records };
+    if (!data || slot <= 0) return map;
+    const b = data.biome;
+    for (let i = 0; i < b.length; i++) if (b[i] === slot) b[i] = 0;
+    const slots = [...map.biomeSlots];
+    slots[slot] = null;
+    dirtyLayers.add(key);
+    return { ...map, biomeSlots: slots };
+  });
+  updateWorld(() => {
+    const records = { ...next.records };
     delete records[id];
-    return { ...d, records, map };
+    return { ...next, records };
   });
   // 'all' also clears the undo history, which could otherwise paint the deleted biome's slot back.
   emitMap('all');
@@ -607,8 +980,9 @@ export function deleteBiome(id: string) {
 /** The slot an entry paints with in a region overlay, given one if it has none yet. -1 if there is no map or no room. */
 export function regionSlotFor(layer: RegionLayer, entryId: string): number {
   const doc = openDoc();
-  if (!doc?.map) return -1;
-  const slots = doc.map.regions[layer].slots;
+  const map = doc ? shownMapInfo(doc) : null;
+  if (!map) return -1;
+  const slots = map.regions[layer].slots;
   const at = slots.indexOf(entryId);
   if (at > 0) return at;
   const free = slots.findIndex((s, i) => i > 0 && s === null);
@@ -616,7 +990,7 @@ export function regionSlotFor(layer: RegionLayer, entryId: string): number {
   if (slot > 65535) return -1;
   const next = [...slots];
   next[slot] = entryId;
-  updateWorld((d) => (d.map ? { ...d, map: { ...d.map, regions: { ...d.map.regions, [layer]: { ...d.map.regions[layer], slots: next } } } } : d));
+  updateWorld((d) => withMapInfo(d, state.mapKey, (m) => ({ ...m, regions: { ...m.regions, [layer]: { ...m.regions[layer], slots: next } } })));
   return slot;
 }
 
@@ -624,22 +998,22 @@ export function regionSlotFor(layer: RegionLayer, entryId: string): number {
 function deleteRegionEntry(id: string, layer: RegionLayer) {
   const doc = openDoc();
   if (!doc) return;
-  let map = doc.map;
-  if (map && mapData) {
+  // As for a biome: freed on the maps loaded, and on the others when they are next loaded.
+  const next = withEveryMap(doc, (map, key) => {
+    const data = loadedMaps.get(key);
     const slot = map.regions[layer].slots.indexOf(id);
-    if (slot > 0) {
-      const v = mapData.regions[layer];
-      for (let i = 0; i < v.length; i++) if (v[i] === slot) v[i] = 0;
-      const slots = [...map.regions[layer].slots];
-      slots[slot] = null;
-      map = { ...map, regions: { ...map.regions, [layer]: { ...map.regions[layer], slots } } };
-      layersDirty = true;
-    }
-  }
-  updateWorld((d) => {
-    const records = { ...d.records };
+    if (!data || slot <= 0) return map;
+    const v = data.regions[layer];
+    for (let i = 0; i < v.length; i++) if (v[i] === slot) v[i] = 0;
+    const slots = [...map.regions[layer].slots];
+    slots[slot] = null;
+    dirtyLayers.add(key);
+    return { ...map, regions: { ...map.regions, [layer]: { ...map.regions[layer], slots } } };
+  });
+  updateWorld(() => {
+    const records = { ...next.records };
     delete records[id];
-    return { ...d, records, map };
+    return { ...next, records };
   });
   // 'all' also clears the undo history, which could otherwise paint the deleted entry's slot back.
   emitMap('all');
@@ -650,30 +1024,30 @@ function deleteRegionEntry(id: string, layer: RegionLayer) {
 /** Replaces the open map's placed icons (placing, moving, editing, deleting all go through here; undo keeps the arrays). */
 /** Sets the map's rivers. */
 export function setRivers(rivers: River[]) {
-  updateWorld((d) => (d.map ? { ...d, map: { ...d.map, rivers } } : d));
+  updateWorld((d) => withMapInfo(d, state.mapKey, (m) => ({ ...m, rivers })));
 }
 
 /** Sets the map's text. */
 export function setTexts(texts: MapText[]) {
-  updateWorld((d) => (d.map ? { ...d, map: { ...d.map, texts } } : d));
+  updateWorld((d) => withMapInfo(d, state.mapKey, (m) => ({ ...m, texts })));
 }
 
 export function setRoads(roads: Road[]) {
-  updateWorld((d) => (d.map ? { ...d, map: { ...d.map, roads } } : d));
+  updateWorld((d) => withMapInfo(d, state.mapKey, (m) => ({ ...m, roads })));
 }
 
 export function setDecorations(decorations: Decoration[]) {
-  updateWorld((d) => (d.map ? { ...d, map: { ...d.map, decorations } } : d));
+  updateWorld((d) => withMapInfo(d, state.mapKey, (m) => ({ ...m, decorations })));
 }
 
 /** Sets the map's cliffs (they shape the ground, so the map is redrawn as for an elevation change). */
 export function setCliffs(cliffs: Cliff[]) {
-  updateWorld((d) => (d.map ? { ...d, map: { ...d.map, cliffs } } : d));
+  updateWorld((d) => withMapInfo(d, state.mapKey, (m) => ({ ...m, cliffs })));
 }
 
 /** Sets the icons placed by hand, and (if given) the keys of the app's own icons that were taken over. */
 export function setPlacedIcons(icons: PlacedIcon[], hiddenAuto?: string[]) {
-  updateWorld((d) => (d.map ? { ...d, map: { ...d.map, icons, hiddenAuto: hiddenAuto ?? d.map.hiddenAuto } } : d));
+  updateWorld((d) => withMapInfo(d, state.mapKey, (m) => ({ ...m, icons, hiddenAuto: hiddenAuto ?? m.hiddenAuto })));
 }
 
 // ---------------------------------------------------------------- entries (Stage 7)
@@ -767,18 +1141,15 @@ export async function deleteEntry(id: string) {
       if (records === d.records) records = { ...d.records };
       records[o.id] = w;
     }
-    // Its nodes on the map go too (the icons and text stay, as plain ones).
-    let map = d.map;
-    if (map && (map.icons.some((i) => i.entry === id) || map.texts.some((t) => t.entry === id))) {
-      const drop = <T extends { entry?: string }>(x: T): T => {
-        if (x.entry !== id) return x;
-        const { entry: _gone, ...rest } = x;
-        void _gone;
-        return rest as T;
-      };
-      map = { ...map, icons: map.icons.map(drop), texts: map.texts.map(drop) };
-    }
-    return records === d.records && map === d.map ? d : { ...d, records, map };
+    // Its nodes on every map go too (the icons and text stay, as plain ones).
+    const drop = <T extends { entry?: string }>(x: T): T => {
+      if (x.entry !== id) return x;
+      const { entry: _gone, ...rest } = x;
+      void _gone;
+      return rest as T;
+    };
+    const next = withEveryMap(d, (map) => (map.icons.some((i) => i.entry === id) || map.texts.some((t) => t.entry === id) ? { ...map, icons: map.icons.map(drop), texts: map.texts.map(drop) } : map));
+    return records === d.records ? next : { ...next, records };
   });
   for (const b of r.images ?? []) await deleteBlob(doc.id, b).catch(() => undefined);
 }

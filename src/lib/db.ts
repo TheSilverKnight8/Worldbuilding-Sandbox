@@ -1,4 +1,4 @@
-import type { WorldBlob, WorldDoc, WorldMeta } from './world/types';
+import type { WorldBlob, WorldMeta } from './world/types';
 
 // The app's storage in this browser (IndexedDB). Nothing leaves the computer.
 //
@@ -16,7 +16,8 @@ export interface StoredDoc {
   id: string;
   /** The world format version the doc was saved in (see world/format.ts). */
   version: number;
-  doc: WorldDoc;
+  /** The world as stored: read it through readWorld (and, from format 14, with its regional maps' items put back: see store.ts). */
+  doc: unknown;
 }
 
 let opening: Promise<IDBDatabase> | null = null;

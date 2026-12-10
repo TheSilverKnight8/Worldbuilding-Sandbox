@@ -1,4 +1,5 @@
 import type { EntryKind } from '../world/entries';
+import { allMaps } from '../world/maps';
 import type { MapInfo, WorldDoc } from '../world/types';
 import { cellAt, type Graph } from './graph';
 import { KINDS, computeHeights } from './terrain';
@@ -62,21 +63,20 @@ interface MapData {
   elevation: Int16Array;
 }
 
-let heightsCache: { map: MapInfo; data: MapData; version: number; heights: Int16Array } | null = null;
+/** Each map's final elevations, by its data (several maps can be asked about in turn: an entry list spans them). */
+const heightsCache = new WeakMap<MapData, { map: MapInfo; version: number; heights: Int16Array }>();
 
 /** The final elevation of every cell (as the map shows it), worked out once per version of the map. `version` changes when the map data changes in place (getMapVersion in the store). */
 function heightsOf(map: MapInfo, data: MapData, version: number) {
-  const hit = heightsCache;
-  if (hit && hit.map === map && hit.data === data && hit.version === version) return hit.heights;
+  const hit = heightsCache.get(data);
+  if (hit && hit.map === map && hit.version === version) return hit.heights;
   const heights = computeHeights(data.graph, data.land, data.elevation, map.icons, map.cliffs);
-  heightsCache = { map, data, version, heights };
+  heightsCache.set(data, { map, version, heights });
   return heights;
 }
 
-/** What the map says at a spot: on land or not, its elevation, and its biome (an entry ID, or null). */
-export function spotFacts(doc: WorldDoc, data: MapData, version: number, x: number, y: number): { land: boolean; elevation: number; biome: string | null } | null {
-  const map = doc.map;
-  if (!map) return null;
+/** What a map says at a spot: on land or not, its elevation, and its biome (an entry ID, or null). */
+export function spotFacts(map: MapInfo, data: MapData, version: number, x: number, y: number): { land: boolean; elevation: number; biome: string | null } | null {
   const c = cellAt(data.graph, x, y);
   if (c < 0) return null;
   const land = data.land[c] === 1;
@@ -85,10 +85,22 @@ export function spotFacts(doc: WorldDoc, data: MapData, version: number, x: numb
   return { land, elevation: land ? heights[c] : 0, biome: land && slot ? (map.biomeSlots[slot] ?? null) : null };
 }
 
-/** An entry's elevation, from its first node on the map (null if it has none). */
-export function entryElevation(doc: WorldDoc, data: MapData | null, version: number, entryId: string): number | null {
-  if (!doc.map || !data) return null;
-  const spot = nodesOf(doc.map, entryId)[0];
-  if (!spot) return null;
-  return spotFacts(doc, data, version, spot.x, spot.y)?.elevation ?? null;
+/**
+ * Where a place entry's facts are read (Caleb, for regional maps): its first node on the world
+ * map, else its first node on the first regional map that has one. Null if it is on no map.
+ */
+export function placeOf(doc: WorldDoc, entryId: string): { key: string; name: string; map: MapInfo; spot: NodeSpot } | null {
+  for (const m of allMaps(doc)) {
+    const spot = nodesOf(m.info, entryId)[0];
+    if (spot) return { key: m.key, name: m.name, map: m.info, spot };
+  }
+  return null;
+}
+
+/** An entry's elevation, from its place (see placeOf; null if it has none, or that map's data is not loaded yet). */
+export function entryElevation(doc: WorldDoc, dataFor: (key: string) => MapData | null, version: number, entryId: string): number | null {
+  const place = placeOf(doc, entryId);
+  const data = place ? dataFor(place.key) : null;
+  if (!place || !data) return null;
+  return spotFacts(place.map, data, version, place.spot.x, place.spot.y)?.elevation ?? null;
 }

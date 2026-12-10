@@ -47,11 +47,11 @@ export function MapPreview({ graph, seed, generated, style }: { graph: Graph; se
     };
     draw();
     // Icon drawings made in the background: draw again once they are ready.
-    onSpritesReady(draw);
+    const stop = onSpritesReady(draw);
     const ro = new ResizeObserver(draw);
     ro.observe(c);
     return () => {
-      onSpritesReady(null);
+      stop();
       ro.disconnect();
     };
   }, [scene, style, graph]);

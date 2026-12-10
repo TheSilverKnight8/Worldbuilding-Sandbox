@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useLocation, useNavigate } from 'react-router';
 import { Flag, Hand, Layers, Maximize, PaintBucket, Paintbrush, Redo2, Route, Undo2 } from 'lucide-react';
 import { Input, Kbd, Segmented, Select, cx } from '../components/ui';
-import { addEntry, emitMap, getMap, getMapVersion, getState, mapEdited, regionSlotFor, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts } from '../lib/store';
+import { addEntry, emitMap, getMap, getMapVersion, getState, mapEdited, regionSlotFor, setCliffs, setDecorations, setPlacedIcons, setRivers, setRoads, setTexts, shownMapInfo, useApp } from '../lib/store';
+import { WORLD_MAP } from '../lib/world/maps';
+import { boxKm } from '../lib/map/regional';
 import { defaultDecorationSize } from '../lib/map/decorations';
 import { DecorationsPanel, type DecoSettings } from './DecorationsPanel';
 import { NoisyEdges } from '../lib/map/noisy';
@@ -32,7 +34,9 @@ import { BiomePanel } from './BiomePanel';
 import { IconsPanel, type IconSettings } from './IconsPanel';
 import { CliffsPanel } from './CliffsPanel';
 import { ExportMenu } from './ExportMenu';
-import { MapCanvas, type CliffTool, type DecoTool, type Erased, type Hover, type IconTool, type MapCanvasHandle, type RiverTool, type RoadTool, type StrokePhase, type TextTool, type Tool } from './MapCanvas';
+import { MapList } from './MapList';
+import { RegionalMaker } from './RegionalMaker';
+import { MapCanvas, type AreaBox, type CliffTool, type DecoTool, type Erased, type Hover, type IconTool, type MapCanvasHandle, type RiverTool, type RoadTool, type StrokePhase, type TextTool, type Tool } from './MapCanvas';
 import { RiversPanel } from './RiversPanel';
 
 type Mode = PaintMode | 'rivers' | 'cliffs' | 'roads' | 'icons' | 'text' | 'decorations' | 'nodes';
@@ -54,6 +58,8 @@ const MODES: { value: Mode; label: string }[] = [
 const clicking = (m: Mode) => m === 'icons' || m === 'rivers' || m === 'cliffs' || m === 'roads' || m === 'text' || m === 'decorations' || m === 'nodes';
 
 const km = (n: number) => `${Math.round(n).toLocaleString()} km`;
+/** A regional map: Alt+click picks nothing (there is nothing to paint with). */
+const noPick = () => undefined;
 /** No roads: what the map draws while roads and maritime routes are switched off. */
 const NO_ROADS: Road[] = [];
 /** A size in km: whole km above 10, one decimal below. */
@@ -65,7 +71,7 @@ const kmShort = (n: number) => (n >= 10 ? `${Math.round(n).toLocaleString()} km`
  */
 function drownIcons(cells: number[]): CustomStep | null {
   const open = getState().open;
-  const m = open.kind === 'ready' ? open.world.map : null;
+  const m = open.kind === 'ready' ? shownMapInfo(open.world) : null;
   const data = getMap();
   if (!m || !data) return null;
   const gone = new Set(cells);
@@ -96,6 +102,18 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   const style: MapStyle = useSyncExternalStore(onLookChange, () => lookFor(world.id));
   const setStyle = (s: MapStyle) => setLook(world.id, s);
   const [overlay, setOverlay] = useState(false);
+  // Making a regional map (format 14): its box is chosen on the world map.
+  const mapKey = useApp((s) => s.mapKey);
+  const onWorldMap = mapKey === WORLD_MAP;
+  const makingRegional = useApp((s) => s.makingRegional) && onWorldMap;
+  // A regional map is a section of the world map, kept as it was and not edited (Caleb): shown
+  // within its box only, with nothing to edit it with.
+  const section = onWorldMap ? null : (world.regionalMaps.find((r) => r.id === mapKey) ?? null);
+  const readOnly = !onWorldMap;
+  const [areaBox, setAreaBox] = useState<AreaBox | null>(null);
+  useEffect(() => {
+    if (!makingRegional) setAreaBox(null);
+  }, [makingRegional]);
   // The region overlays shown (Stage 9), remembered per world on this computer.
   const [shown, setShown] = useState<ShownRegions>(() => shownRegionsFor(world.id));
   const [regionsMenu, setRegionsMenu] = useState(false);
@@ -307,7 +325,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
     (cells: number[], phase: StrokePhase) => {
       const data = getMap();
       const open = getState().open;
-      const now = open.kind === 'ready' ? open.world.map?.icons : undefined;
+      const now = open.kind === 'ready' ? shownMapInfo(open.world)?.icons : undefined;
       if (!data || !now) return;
       if (phase === 'start') iconStroke.current = { before: now, icons: now, taken: new Set(now.map((i) => iconCell(graph, i))) };
       const st = iconStroke.current;
@@ -338,7 +356,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   const erase = useCallback(
     (hit: Erased, phase: StrokePhase) => {
       const open = getState().open;
-      const m = open.kind === 'ready' ? open.world.map : null;
+      const m = open.kind === 'ready' ? shownMapInfo(open.world) : null;
       if (!m) return;
       if (phase === 'start') {
         const { icons, hiddenAuto, rivers, cliffs, roads, texts, decorations } = m;
@@ -353,7 +371,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
         if (!st.took) return;
         // What is left, as it is now, to redo the stroke.
         const after = getState().open;
-        const a = after.kind === 'ready' ? after.world.map : null;
+        const a = after.kind === 'ready' ? shownMapInfo(after.world) : null;
         if (!a) return;
         const { icons, hiddenAuto, rivers, cliffs, roads, texts, decorations } = a;
         const redo =
@@ -699,7 +717,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
   // Keyboard: B brush, F fill, H hand, X swaps land and water, [ and ] brush size, Ctrl+Z undo,
   // Ctrl+Shift+Z or Ctrl+Y redo; in Icons mode Delete removes the selected icon and Escape lets go of it.
   useEffect(() => {
-    if (!active) return;
+    if (!active || readOnly) return;
     const onKey = (e: KeyboardEvent) => {
       // Keys typed into a field are the field's (sliders, checkboxes and buttons do not take typing).
       if (e.target instanceof HTMLInputElement && !['range', 'checkbox', 'radio', 'button', 'color'].includes(e.target.type)) return;
@@ -753,7 +771,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [painter, mode, deleteSelected, deleteRiver, deleteCliff, deleteRoad, roadTool, deleteDeco, deleteText, active]);
+  }, [painter, mode, deleteSelected, deleteRiver, deleteCliff, deleteRoad, roadTool, deleteDeco, deleteText, active, readOnly]);
 
   // Fill has nothing to do in Elevation mode.
   useEffect(() => {
@@ -795,6 +813,12 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
         {/* Toolbar */}
         {/* One row at a fixed height, so the map never moves when the mode changes (it scrolls sideways if the window is too narrow). */}
         <div className="scrollbar-thin flex h-12 shrink-0 items-center gap-3 overflow-x-auto overflow-y-hidden border-b border-line bg-surface px-3 whitespace-nowrap [&>*]:shrink-0">
+          {readOnly ? (
+            <span className="text-sm text-muted" data-testid="regional-note">
+              A section of the world map, kept as it was{section ? ` on ${new Date(section.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}. It is not edited: changes go on the world map.
+            </span>
+          ) : (
+          <>
           <label className="flex items-center gap-1.5 text-sm text-muted">
             Mode
             <Select aria-label="Mode" value={mode} onChange={(e) => setMode(e.target.value as Mode)} className="h-9 text-sm font-medium text-ink" wrapperClassName="w-40">
@@ -1015,6 +1039,8 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
               <Redo2 className="size-4" />
             </ToolButton>
           </div>
+          </>
+          )}
         </div>
 
         {/* The map */}
@@ -1028,63 +1054,70 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
             placed={map.icons}
             hiddenAuto={map.hiddenAuto}
             overlay={overlay}
-            iconMode={mode === 'icons'}
+            iconMode={!readOnly && mode === 'icons'}
             iconTool={iconTool}
             rivers={map.rivers}
-            riverMode={mode === 'rivers'}
+            riverMode={!readOnly && mode === 'rivers'}
             riverTool={riverTool}
-            selectedRiver={selectedRiver}
+            selectedRiver={readOnly ? null : selectedRiver}
             onAddRiver={addRiver}
             onSelectRiver={setSelectedRiver}
             cliffs={map.cliffs}
-            cliffMode={mode === 'cliffs'}
+            cliffMode={!readOnly && mode === 'cliffs'}
             cliffTool={cliffTool}
-            selectedCliff={selectedCliff}
+            selectedCliff={readOnly ? null : selectedCliff}
             onAddCliff={addCliff}
             onSelectCliff={setSelectedCliff}
             texts={map.texts}
-            roads={routesShown || mode === 'roads' ? map.roads : NO_ROADS}
+            roads={routesShown || (!readOnly && mode === 'roads') ? map.roads : NO_ROADS}
             regionLayers={regionLayers}
-            roadMode={mode === 'roads'}
+            roadMode={!readOnly && mode === 'roads'}
             roadTool={roadTool}
             roadWater={roadWater}
-            selectedRoad={selectedRoad}
-            markedStretch={markedStretch}
+            selectedRoad={readOnly ? null : selectedRoad}
+            markedStretch={readOnly ? null : markedStretch}
             onAddRoad={addRoad}
             onSelectRoad={setSelectedRoad}
             onMarkStretch={setMarkedStretch}
             decorations={map.decorations}
-            decoMode={mode === 'decorations'}
+            decoMode={!readOnly && mode === 'decorations'}
             decoTool={decoTool}
-            selectedDeco={selectedDeco}
+            selectedDeco={readOnly ? null : selectedDeco}
             kmPerUnit={kmPerUnit}
             onPlaceDeco={placeDeco}
             onSelectDeco={setSelectedDeco}
             onMoveDeco={(id, x, y) => changeDecorations(map.decorations.map((d) => (d.id === id ? { ...d, x, y } : d)))}
-            textMode={mode === 'text'}
+            textMode={!readOnly && mode === 'text'}
             textTool={textTool}
-            selectedText={selectedText}
+            selectedText={readOnly ? null : selectedText}
             onAddText={addText}
             onSelectText={setSelectedText}
             onMoveText={(id, x, y) => changeTexts(map.texts.map((t) => (t.id === id ? { ...t, x, y } : t)))}
-            nodeMode={mode === 'nodes'}
-            selectedNode={selectedNode}
+            nodeMode={!readOnly && mode === 'nodes'}
+            selectedNode={readOnly ? null : selectedNode}
             onPickNode={setSelectedNode}
-            selectedIcon={selectedIcon}
+            selectedIcon={readOnly ? null : selectedIcon}
             brush={brush}
-            tool={clicking(mode) ? 'brush' : tool}
+            tool={readOnly ? 'hand' : clicking(mode) ? 'brush' : tool}
             painter={painter}
             onHover={setHover}
-            onPick={pick}
+            onPick={readOnly ? noPick : pick}
             onZoom={setZoom}
             onPlaceIcon={placeIcon}
             onSelectIcon={setSelectedIcon}
             onMoveIcon={moveIcon}
             onAdoptIcon={adoptIcon}
-            iconBrush={iconBrush}
+            iconBrush={!readOnly && iconBrush}
             onIconBrush={brushIcons}
             onErase={erase}
+            boxMode={makingRegional}
+            areaBox={areaBox}
+            onBox={(b) => b && setAreaBox(b)}
+            bounds={section?.from ?? null}
           />
+          {makingRegional && <RegionalMaker world={world} box={areaBox} />}
+          {/* The world's maps, over the map's top-left corner. */}
+          <MapList world={world} />
           {/* How the map is shown, over its top-right corner. */}
           <div className="absolute right-3 top-3 flex items-center gap-1.5 rounded-xl border border-line bg-surface/95 p-1 shadow-card">
             <div className="relative">
@@ -1138,7 +1171,8 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
                 { value: 'painterly', label: 'Painterly', title: 'Colorful painted map' },
               ]}
             />
-            <ExportMenu worldName={world.name} getScene={() => canvas.current?.scene() ?? null} />
+            {/* A regional map has no export of its own yet: the world map's exports are of the whole map. */}
+            {!readOnly && <ExportMenu worldName={world.name} getScene={() => canvas.current?.scene() ?? null} />}
             <ToolButton label="Fit the map in the window" onClick={() => canvas.current?.fit()}>
               <Maximize className="size-4" />
             </ToolButton>
@@ -1171,7 +1205,7 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
               )}
             </span>
           ) : (
-            <span>Point at the map to read a position. Kilometers are measured from the top-left corner.</span>
+            <span>Point at the map to read a position. Kilometers are measured from the {readOnly ? 'world map’s ' : ''}top-left corner.</span>
           )}
           <div className="flex-1" />
           <span className="hidden items-center gap-1 2xl:flex">
@@ -1180,13 +1214,13 @@ export function MapEditor({ world, map, graph, active = true }: { world: WorldDo
             <Kbd>Space</Kbd>+drag moves
           </span>
           <span className="font-mono" title="The map's size">
-            {km(map.widthKm)} × {km(map.heightKm)}
+            {section ? `${km(boxKm(map, section.from).widthKm)} × ${km(boxKm(map, section.from).heightKm)}` : `${km(map.widthKm)} × ${km(map.heightKm)}`}
           </span>
           <span className="w-14 text-right font-mono">{Math.round(zoom * 100)}%</span>
         </div>
       </div>
 
-      {mode === 'rivers' ? (
+      {readOnly ? null : mode === 'rivers' ? (
         <RiversPanel
           tool={riverTool}
           newWidthKm={newRiverKm}

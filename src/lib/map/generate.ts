@@ -67,7 +67,7 @@ export interface GeneratedMap {
 // ------------------------------------------------------------------ helpers
 
 /** Gradient noise (Perlin's method), seeded; about -0.7 to 0.7. */
-function gradientNoise(seed: number) {
+export function gradientNoise(seed: number) {
   const r = seededRandom(seed);
   const p = Array.from({ length: 256 }, (_, i) => i);
   for (let i = 255; i > 0; i--) {
@@ -107,10 +107,10 @@ function gradientNoise(seed: number) {
   };
 }
 
-type Noise = ReturnType<typeof gradientNoise>;
+export type Noise = ReturnType<typeof gradientNoise>;
 
 /** Noise at several scales added together (larger features with smaller detail on them). */
-function fbm(n: Noise, x: number, y: number, octaves: number) {
+export function fbm(n: Noise, x: number, y: number, octaves: number) {
   let s = 0;
   let amp = 1;
   let f = 1;

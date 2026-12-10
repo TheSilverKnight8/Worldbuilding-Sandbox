@@ -5,7 +5,7 @@ import { alertDialog, confirmDialog } from '../components/dialogs';
 import { Button, Input, Segmented, cx } from '../components/ui';
 import { lookFor, onLookChange, setLook } from '../lib/session';
 import { PLACE_KINDS, entryElevation } from '../lib/map/nodes';
-import { addEntry, deleteEntry, getMap, getMapVersion } from '../lib/store';
+import { addEntry, deleteEntry, getMapVersion, mapDataFor, useApp } from '../lib/store';
 import { ENTRY_KINDS, NEW_ENTRY_KINDS, entryTitle, ERAS, KIND_LABEL, formatNumber, KIND_PLURAL, isEntryKind, kindOptions, type EntryKind, type FieldDef } from '../lib/world/entries';
 import type { WorldDoc } from '../lib/world/types';
 import { EntryPage, type Look } from './EntryPage';
@@ -20,16 +20,17 @@ export function EntriesView({ world, entryId }: { world: WorldDoc; entryId: stri
   const look: Look = useSyncExternalStore(onLookChange, () => lookFor(world.id));
   const [query, setQuery] = useState<EntryQuery>({ text: '', kind: 'all', fields: {} });
   const [showFilters, setShowFilters] = useState(false);
-  // A place entry's elevation, from the map at its first node (SPEC.md: filtered and compared by it).
+  // A place entry's elevation, from the map at its first node (SPEC.md: filtered and compared by it):
+  // on the world map, else on the first regional map it is on (loaded when first asked for).
   const version = getMapVersion();
+  const mapsLoaded = useApp((s) => s.mapsLoaded);
   const elevationOf = useMemo(() => {
-    const data = getMap();
     const memo = new Map<string, number | null>();
     return (id: string) => {
-      if (!memo.has(id)) memo.set(id, entryElevation(world, data, version, id));
+      if (!memo.has(id)) memo.set(id, entryElevation(world, mapDataFor, version, id));
       return memo.get(id)!;
     };
-  }, [world, version]);
+  }, [world, version, mapsLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const hits = useMemo(() => searchEntries(world, query, elevationOf), [world, query, elevationOf]);
   const entry = entryId ? world.records[entryId] : undefined;
   const open = (id: string) => navigate(`/world/${world.id}/entries/${id}`);
