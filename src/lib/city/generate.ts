@@ -1303,7 +1303,9 @@ export function generateCity(input: CityInput): CityLayout {
       const color = pickColor(used);
       used.push(color);
       const id = newId();
-      districts.push({ id, name: s.name, color, areas: outlineOf(p, new Set(cells)) });
+      // Its ground as its blocks, one by one (Caleb: repainted block by block by hand).
+      const areas = cells.map((c) => p.rings[c].map((v) => [round1(p.vertices[v][0]), round1(p.vertices[v][1])] as P)).filter((pts) => pts.length >= 3 && Math.abs(area2(pts)) > 1);
+      districts.push({ id, name: s.name, color, areas });
       for (const c of cells) for (const bld of cellBuildings.get(c) ?? []) bld.district = id;
     });
   }
@@ -1486,7 +1488,7 @@ function bbox(pts: P[]): [number, number, number, number] {
 }
 
 /** Towers along a wall: at its corners, its ends, and every `every` meters along long stretches; none right by a gate. */
-function towersAlong(pts: P[], closed: boolean, gates: { x: number; y: number }[], every: number): P[] {
+export function towersAlong(pts: P[], closed: boolean, gates: { x: number; y: number }[], every: number): P[] {
   const out: P[] = [];
   const m = pts.length;
   const add = (x: number, y: number) => {
@@ -1518,16 +1520,3 @@ function towersAlong(pts: P[], closed: boolean, gates: { x: number; y: number }[
   return out;
 }
 
-/** The outlines of a set of patches (more than one where it is in parts or has holes). */
-function outlineOf(p: Patches, cells: Set<number>): P[][] {
-  const edges: number[] = [];
-  for (let e = 0; e < p.edgeA.length; e++) if (cells.has(p.edgeL[e]) !== cells.has(p.edgeR[e])) edges.push(e);
-  return chainEdges(p, edges, 180)
-    .filter((seq) => seq.length >= 4)
-    .map((seq) => {
-      const pts = seq.map((v) => [Math.round(p.vertices[v][0] * 10) / 10, Math.round(p.vertices[v][1] * 10) / 10] as P);
-      if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
-      return pts;
-    })
-    .filter((pts) => Math.abs(area2(pts)) > 1);
-}

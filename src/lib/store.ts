@@ -926,6 +926,19 @@ export function linkLandmark(cityId: string, landmarkId: string, entryId: string
   return { ok: true, value: undefined };
 }
 
+/** A city map of the open world, as it is now. */
+export function getCity(id: string): CityMap | null {
+  return openDoc()?.cityMaps.find((c) => c.id === id) ?? null;
+}
+
+/** The parts of a city map that are changed by hand (part 3, Caleb). */
+export type CityParts = Partial<Pick<CityMap, 'buildings' | 'landmarks' | 'streets' | 'walls' | 'districts' | 'trees' | 'texts' | 'decorations'>>;
+
+/** Changes parts of a city map by hand. Its buildings, when changed, are written to its blob with the next save. */
+export function setCityParts(cityId: string, patch: CityParts) {
+  updateWorld((d) => (d.cityMaps.some((c) => c.id === cityId) ? { ...d, cityMaps: d.cityMaps.map((c) => (c.id === cityId ? { ...c, ...patch } : c)) } : d));
+}
+
 /** Makes a landmark entry for a landmark on a city map, its Kind the landmark's picture's, and links them. Returns the entry's ID. */
 export function newLandmarkEntry(cityId: string, landmarkId: string, name: string): Result<string> {
   const doc = openDoc();

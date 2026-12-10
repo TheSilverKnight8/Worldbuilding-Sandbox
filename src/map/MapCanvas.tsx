@@ -15,7 +15,7 @@ import { mapIcons, placedToPlacement } from '../lib/map/scene';
 import type { Brush, MapPainter } from '../lib/map/paint';
 import { MapRenderer, boundsOf, type MapStyle, type Scene, type View } from '../lib/map/render';
 import { computeHeights, iconCell } from '../lib/map/terrain';
-import { loadMapFonts, measureContext, textAt, textOutline } from '../lib/map/text';
+import { loadMapFonts, measureContext, textAt, textFromDrag, textOutline } from '../lib/map/text';
 import type { NodeTarget } from '../lib/map/nodes';
 import type { Cliff, Decoration, MapText, PlacedIcon, RegionLayer, River, Road } from '../lib/world/types';
 import { regionDrawing, type RegionDrawing } from '../lib/map/regions';
@@ -1056,24 +1056,8 @@ export function MapCanvas(props: Props) {
       setMovingText(null);
     } else if (d?.kind === 'text' && draft) {
       // A click adds straight text; a drag adds text along the line dragged (smoothed, its middle at the middle of the line).
-      let length = 0;
-      for (let i = 1; i < draft.length; i++) length += Math.hypot(draft[i][0] - draft[i - 1][0], draft[i][1] - draft[i - 1][1]);
-      if (length < graph.spacing * 1.5) props.onAddText(draft[0][0], draft[0][1]);
-      else {
-        const run = [0];
-        for (let i = 1; i < draft.length; i++) run.push(run[i - 1] + Math.hypot(draft[i][0] - draft[i - 1][0], draft[i][1] - draft[i - 1][1]));
-        const at = (s: number): [number, number] => {
-          let i = 1;
-          while (i < draft.length - 1 && run[i] < s) i++;
-          const t = (s - run[i - 1]) / (run[i] - run[i - 1] || 1);
-          return [draft[i - 1][0] + (draft[i][0] - draft[i - 1][0]) * t, draft[i - 1][1] + (draft[i][1] - draft[i - 1][1]) * t];
-        };
-        const n = 24;
-        let pts = Array.from({ length: n + 1 }, (_, k) => at((length * k) / n));
-        for (let pass = 0; pass < 3; pass++) pts = pts.map((q, k) => (k === 0 || k === n ? q : [(pts[k - 1][0] + 2 * q[0] + pts[k + 1][0]) / 4, (pts[k - 1][1] + 2 * q[1] + pts[k + 1][1]) / 4]));
-        const [mx, my] = at(length / 2);
-        props.onAddText(mx, my, pts.map(([x, y]) => [x - mx, y - my]));
-      }
+      const t = textFromDrag(draft, graph.spacing * 1.5);
+      props.onAddText(t.x, t.y, t.curve);
       setDraft(null);
     } else if (d?.kind === 'deco' && movingDeco) {
       props.onMoveDeco(movingDeco.id, movingDeco.x, movingDeco.y);

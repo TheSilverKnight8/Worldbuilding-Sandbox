@@ -130,3 +130,31 @@ export function collectErrors(page: Page) {
   });
   return errors;
 }
+
+/** Adds a settlement and places it on the world map: a land polygon by the coast when there is one. Returns its ID. */
+export async function placeSettlement(page: Page, name: string, kind = 'town') {
+  return page.evaluate(
+    ({ name, kind }) => {
+      const wb = (window as unknown as Win).__wb;
+      const data = wb.getMap()!;
+      const g = data.graph;
+      let spot: { x: number; y: number } | null = null;
+      for (let c = 0; c < g.cellCount && !spot; c++) {
+        if (!data.land[c]) continue;
+        for (let k = g.cellEdgeStart[c]; k < g.cellEdgeStart[c + 1]; k++) {
+          const e = g.cellEdges[k];
+          const m = g.edges[e * 4 + 2] === c ? g.edges[e * 4 + 3] : g.edges[e * 4 + 2];
+          if (m >= 0 && !data.land[m]) spot = { x: g.centers[c * 2], y: g.centers[c * 2 + 1] };
+        }
+      }
+      if (!spot) throw new Error('No coast');
+      const r = wb.addEntry('settlement', name);
+      if (!r.ok) throw new Error(r.reason);
+      const s = wb.getState().open;
+      if (s.kind !== 'ready') throw new Error('not open');
+      wb.setPlacedIcons([...s.world.map!.icons, { id: `icon-${r.value}`, kind: kind as 'town', x: spot.x, y: spot.y, size: 4, variant: 0, color: '#3c6aa8', entry: r.value }]);
+      return r.value;
+    },
+    { name, kind },
+  );
+}

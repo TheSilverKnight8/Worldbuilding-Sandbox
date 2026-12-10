@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { X } from 'lucide-react';
 import { alertDialog } from '../components/dialogs';
@@ -9,9 +9,10 @@ import type { CityLandmark, CityMap, WorldDoc } from '../lib/world/types';
 
 // A landmark picked on a city map (city maps, part 2, Caleb): linked to a landmark entry the world
 // has, or to a new one made here, or its link taken off. Its picture follows the linked entry's
-// Kind where that kind has one.
+// Kind where that kind has one. Shown over the map when looking, and beside it in Landmarks mode
+// (`docked`), with the landmark's own settings (`children`).
 
-export function LandmarkPanel({ world, city, landmark, onClose }: { world: WorldDoc; city: CityMap; landmark: CityLandmark; onClose: () => void }) {
+export function LandmarkPanel({ world, city, landmark, onClose, docked = false, children }: { world: WorldDoc; city: CityMap; landmark: CityLandmark; onClose: () => void; docked?: boolean; children?: ReactNode }) {
   const [choice, setChoice] = useState('');
   const [name, setName] = useState('');
   const picture = pictureOf(landmark, world);
@@ -38,18 +39,25 @@ export function LandmarkPanel({ world, city, landmark, onClose }: { world: World
   const kindOf = (v: unknown) => (typeof v === 'string' && v ? ` (${v})` : '');
 
   return (
-    <div className="absolute left-3 top-16 z-10 w-[22rem] space-y-3 rounded-xl border border-line bg-surface/95 p-3 shadow-pop" role="group" aria-label="Landmark" data-testid="city-landmark">
+    <div
+      className={docked ? 'space-y-3 border-b border-line px-4 py-4' : 'absolute left-3 top-16 z-10 w-[22rem] space-y-3 rounded-xl border border-line bg-surface/95 p-3 shadow-pop'}
+      role="group"
+      aria-label="Landmark"
+      data-testid={docked ? 'city-landmark-docked' : 'city-landmark'}
+    >
       <div className="flex items-start justify-between gap-2">
         <div>
+          {docked && <h2 className="label-caps mb-1 text-accent">Selected landmark</h2>}
           <p className="text-sm font-semibold">{landmarkLabel(landmark, world)}</p>
           <p className="mt-0.5 text-xs text-muted">
             A {LANDMARK_PICTURES[picture].label.toLowerCase()} on the city map{city.kind === 'ruins' ? ', in ruins' : ''}.
           </p>
         </div>
-        <IconButton label="Close" onClick={onClose} className="size-7">
+        <IconButton label={docked ? 'Done (Esc)' : 'Close'} onClick={onClose} className="size-7">
           <X className="size-4" />
         </IconButton>
       </div>
+      {children}
       {entry ? (
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm">

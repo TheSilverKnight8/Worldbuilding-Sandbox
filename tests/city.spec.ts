@@ -1,39 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { collectErrors, generateMap, home, newWorld, openWorld, saved, type Win } from './helpers';
+import { collectErrors, generateMap, home, newWorld, openWorld, placeSettlement, saved, type Win } from './helpers';
 
 // City maps (format 15, Caleb): made from a settlement's page once it is on the world map, laid
 // out by the app with a preview to lay out again, kept as made; listed in the Map view and shown
 // there; deleted with their settlement. Their buildings and ground are stored apart from the
 // world's record.
-
-/** Adds a settlement and places it on the world map: a land polygon by the coast when there is one. Returns its ID. */
-async function placeSettlement(page: Page, name: string, kind = 'town') {
-  return page.evaluate(
-    ({ name, kind }) => {
-      const wb = (window as unknown as Win).__wb;
-      const data = wb.getMap()!;
-      const g = data.graph;
-      let spot: { x: number; y: number } | null = null;
-      for (let c = 0; c < g.cellCount && !spot; c++) {
-        if (!data.land[c]) continue;
-        for (let k = g.cellEdgeStart[c]; k < g.cellEdgeStart[c + 1]; k++) {
-          const e = g.cellEdges[k];
-          const m = g.edges[e * 4 + 2] === c ? g.edges[e * 4 + 3] : g.edges[e * 4 + 2];
-          if (m >= 0 && !data.land[m]) spot = { x: g.centers[c * 2], y: g.centers[c * 2 + 1] };
-        }
-      }
-      if (!spot) throw new Error('No coast');
-      const r = wb.addEntry('settlement', name);
-      if (!r.ok) throw new Error(r.reason);
-      const s = wb.getState().open;
-      if (s.kind !== 'ready') throw new Error('not open');
-      wb.setPlacedIcons([...s.world.map!.icons, { id: `icon-${r.value}`, kind: kind as 'town', x: spot.x, y: spot.y, size: 4, variant: 0, color: '#3c6aa8', entry: r.value }]);
-      return r.value;
-    },
-    { name, kind },
-  );
-}
 
 test('worlds from before format 15 get no city maps; stored city maps are read back, and ones that make no sense are left out', async ({ page }) => {
   await home(page);

@@ -7,6 +7,15 @@ import type { CityMap } from '../lib/world/types';
 // the town's middle; its view stays within the map, as a regional map's does: no further out than
 // the whole map in the window.
 
+/** A point on the map under the pointer, in meters; `px` is one screen pixel in meters. */
+export interface CityPointer {
+  x: number;
+  y: number;
+  px: number;
+  alt: boolean;
+  shift: boolean;
+}
+
 export interface CityCanvasHandle {
   fit(): void;
   /** Centers the view on a point (meters), at least as close as the view opens. */
@@ -30,24 +39,77 @@ export function CityCanvas({
   onPick,
   pointer,
   handle,
+  mode = 'view',
+  onDown,
+  onDrag,
+  onUp,
+  onDouble,
+  onCancel,
+  overlay,
+  cursor,
 }: {
   city: CityMap;
   options: CityDrawOptions;
   /** The point under the cursor, in meters, or null off the map. */
-  onHover?: (p: { x: number; y: number } | null) => void;
-  /** A click on the map (not a drag), in meters. */
+  onHover?: (p: CityPointer | null) => void;
+  /** A click on the map (not a drag), in meters, while looking (mode 'view'). */
   onPick?: (p: { x: number; y: number }) => void;
   /** Something that can be clicked is under the cursor. */
   pointer?: boolean;
   handle?: Ref<CityCanvasHandle>;
+  /**
+   * What the left button does: 'view' drags the map and clicks pick; 'hand' only drags the map;
+   * 'edit' gives the press to the tool (holding Space, or the middle button, drags the map).
+   */
+  mode?: 'view' | 'hand' | 'edit';
+  /** The tool's press, in meters: true if it takes the drag that follows. */
+  onDown?: (p: CityPointer) => boolean;
+  onDrag?: (p: CityPointer) => void;
+  onUp?: (p: CityPointer) => void;
+  /** A double-click while editing. */
+  onDouble?: (p: CityPointer) => void;
+  /** The tool's drag lost (the window lost the pointer): what it was doing is dropped. */
+  onCancel?: () => void;
+  /** Drawn over the map, in meters (what a tool will do, what is selected). */
+  overlay?: (ctx: CanvasRenderingContext2D, px: number) => void;
+  /** The cursor while editing. */
+  cursor?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const top = useRef<HTMLCanvasElement>(null);
+  const [space, setSpace] = useState(false);
   const [view, setView] = useState<CityView>({ x: 0, y: 0, scale: 1 });
   const viewRef = useRef(view);
   viewRef.current = view;
   const [fonts, setFonts] = useState(false);
-  const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
+  const drag = useRef<{ kind: 'pan' | 'tool'; x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
+  const [panning, setPanning] = useState(false);
+
+  // Holding Space drags the map while editing (as on the world map), unless typing.
+  useEffect(() => {
+    if (mode !== 'edit') return setSpace(false);
+    const typing = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    };
+    const down = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !typing(e)) {
+        e.preventDefault();
+        setSpace(true);
+      }
+    };
+    const up = (e: KeyboardEvent) => e.code === 'Space' && setSpace(false);
+    const blur = () => setSpace(false);
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+    };
+  }, [mode]);
 
   useEffect(() => {
     let live = true;
@@ -147,14 +209,45 @@ export function CityCanvas({
   useEffect(draw, [draw, view, fonts]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
+  // The overlay: what the tool will do, and what is selected; drawn on its own canvas, so the map is not drawn again for it.
+  const topFrame = useRef(0);
+  const drawTop = useCallback(() => {
+    cancelAnimationFrame(topFrame.current);
+    topFrame.current = requestAnimationFrame(() => {
+      const el = box.current;
+      const c = top.current;
+      if (!el || !c) return;
+      const dpr = window.devicePixelRatio || 1;
+      const W = Math.max(1, Math.round(el.clientWidth * dpr));
+      const H = Math.max(1, Math.round(el.clientHeight * dpr));
+      if (c.width !== W || c.height !== H) {
+        c.width = W;
+        c.height = H;
+      }
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      if (!overlay) return;
+      const v = viewRef.current;
+      ctx.setTransform(v.scale * dpr, 0, 0, v.scale * dpr, v.x * dpr, v.y * dpr);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      overlay(ctx, 1 / v.scale);
+    });
+  }, [overlay]);
+  useEffect(drawTop, [drawTop, view]);
+  useEffect(() => () => cancelAnimationFrame(topFrame.current), []);
+
   useEffect(() => {
     const ro = new ResizeObserver(() => {
       setView((v) => clampView(v));
       draw();
+      drawTop();
     });
     ro.observe(box.current!);
     return () => ro.disconnect();
-  }, [clampView, draw]);
+  }, [clampView, draw, drawTop]);
 
   // The wheel zooms round the cursor (a native listener, so the page itself never zooms).
   useEffect(() => {
@@ -175,40 +268,69 @@ export function CityCanvas({
     return () => el.removeEventListener('wheel', onWheel);
   }, [clampView, fitScale]);
 
-  const at = (e: React.PointerEvent) => {
+  const at = (e: React.MouseEvent): CityPointer => {
     const r = box.current!.getBoundingClientRect();
     const v = viewRef.current;
-    return { x: (e.clientX - r.left - v.x) / v.scale, y: (e.clientY - r.top - v.y) / v.scale };
+    return { x: (e.clientX - r.left - v.x) / v.scale, y: (e.clientY - r.top - v.y) / v.scale, px: 1 / v.scale, alt: e.altKey, shift: e.shiftKey };
   };
+  const pans = mode === 'hand' || space;
+  const shownCursor = panning ? 'grabbing' : pans ? 'grab' : mode === 'edit' ? (cursor ?? 'default') : pointer ? 'pointer' : 'grab';
 
   return (
     <div
       ref={box}
-      className={`absolute inset-0 touch-none overflow-hidden ${pointer ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
+      className="absolute inset-0 touch-none overflow-hidden"
+      style={{ cursor: shownCursor }}
       data-testid="city-canvas"
       onPointerDown={(e) => {
         if (e.button !== 0 && e.button !== 1) return;
+        const start = { x: e.clientX, y: e.clientY, vx: viewRef.current.x, vy: viewRef.current.y, moved: false };
+        if (e.button === 0 && mode === 'edit' && !space) {
+          // The tool's, if it takes it.
+          if (onDown?.(at(e))) {
+            (e.currentTarget as Element).setPointerCapture(e.pointerId);
+            drag.current = { kind: 'tool', ...start };
+          }
+          return;
+        }
+        e.preventDefault();
         (e.currentTarget as Element).setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, y: e.clientY, vx: viewRef.current.x, vy: viewRef.current.y, moved: false };
+        drag.current = { kind: 'pan', ...start };
       }}
       onPointerMove={(e) => {
         const d = drag.current;
+        const p = at(e);
         if (d) {
           if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) d.moved = true;
-          if (d.moved) setView((v) => clampView({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y }));
+          if (d.kind === 'tool') onDrag?.(p);
+          else if (d.moved) {
+            if (!panning) setPanning(true);
+            setView((v) => clampView({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y }));
+          }
         }
-        const p = at(e);
         onHover?.(p.x >= 0 && p.y >= 0 && p.x <= city.width && p.y <= city.height ? p : null);
       }}
       onPointerUp={(e) => {
         const d = drag.current;
         drag.current = null;
-        if (d && !d.moved && e.button === 0) onPick?.(at(e));
+        setPanning(false);
+        if (!d) return;
+        if (d.kind === 'tool') onUp?.(at(e));
+        else if (!d.moved && e.button === 0 && mode === 'view') onPick?.(at(e));
       }}
-      onPointerCancel={() => (drag.current = null)}
+      onPointerCancel={() => {
+        const d = drag.current;
+        drag.current = null;
+        setPanning(false);
+        if (d?.kind === 'tool') onCancel?.();
+      }}
+      onDoubleClick={(e) => {
+        if (mode === 'edit' && !space && e.button === 0) onDouble?.(at(e));
+      }}
       onPointerLeave={() => onHover?.(null)}
     >
       <canvas ref={canvas} className="absolute inset-0 size-full" />
+      <canvas ref={top} className="pointer-events-none absolute inset-0 size-full" />
     </div>
   );
 }

@@ -1,7 +1,8 @@
 import { ATLAS, PAINTERLY } from '../map/render';
 import { PAPER_TILE_PIXELS, paperTexture } from '../map/paper';
 import { drawTexts } from '../map/text';
-import type { CityLandmark, CityMap, MapText } from '../world/types';
+import { drawDecorations } from '../map/decorations';
+import type { CityBuilding, CityLandmark, CityMap, MapText } from '../world/types';
 import { drawLandmarks, type PictureColors } from './art';
 import { LANDMARK_PICTURES, type LandmarkPicture } from './landmarks';
 import { areaOf, centroid, clipHalf, crossAt, insetSides, inside, offsetLine, segDist, sizeAcross, type P } from './geometry';
@@ -84,14 +85,123 @@ interface Prepared {
   bridges: Path2D;
   bridgeEdges: Path2D;
   buildings: { plans: Path2D; byShade: Path2D[]; shaded: Path2D; ridges: Path2D; hatch: Path2D };
-  /** Ruins: roofless buildings' floors and broken walls (a line along the plan, inside it), gone ones' foundations, rubble (by the buildings' and the town wall's gaps), what grows in them, and what grows in the streets. */
-  ruined: { floors: Path2D; walls: Path2D; foundations: Path2D; rubble: Path2D; growth: Path2D; streets: Path2D; tufts: Path2D } | null;
+  /** Ruins: roofless buildings' floors and broken walls (a line along the plan, inside it), gone ones' foundations, rubble by the gaps, and what grows in them. */
+  ruin: { floors: Path2D; walls: Path2D; foundations: Path2D; rubble: Path2D; growth: Path2D; tufts: Path2D } | null;
   walls: { line: Path2D; towers: Path2D; gates: Path2D };
-  districts: { color: string; path: Path2D; label: MapText }[];
+  /** Ruins: stones fallen at the town wall's broken ends. */
+  wallRubble: Path2D | null;
+  /** Ruins: grass and bushes over the streets and squares. */
+  streetGrowth: { streets: Path2D; tufts: Path2D } | null;
+  districts: { color: string; path: Path2D; edge: Path2D; label: MapText }[];
   contours: { minor: Path2D; major: Path2D };
 }
 
-const prepared = new WeakMap<CityMap, Prepared>();
+/** One building's drawing, in meters: the paths it adds to the city's (only those it has), and its roof's shade. */
+interface BuildingDrawing {
+  plan?: Path2D;
+  shade?: number;
+  shaded?: Path2D;
+  ridges?: Path2D;
+  hatch?: Path2D;
+  tufts?: Path2D;
+  foundations?: Path2D;
+  floors?: Path2D;
+  walls?: Path2D;
+  rubble?: Path2D;
+  growth?: Path2D;
+}
+const drawings = new WeakMap<CityBuilding, BuildingDrawing>();
+
+/** A building's own seed, from where it stands (not its place in the list, so taking one away changes no other). */
+const seedOf = (pts: readonly P[]) => Math.abs(Math.round(pts[0][0] * 10) * 7919 + Math.round(pts[0][1] * 10) * 104729 + pts.length * 31) % 1000003;
+
+/** A building's drawing, worked out once for each building. */
+function buildingDrawing(b: CityBuilding): BuildingDrawing {
+  const kept = drawings.get(b);
+  if (kept) return kept;
+  const d: BuildingDrawing = {};
+  drawings.set(b, d);
+  const pts = cw(b.points);
+  if (pts.length < 3) return d;
+  const k = seedOf(pts) * 97;
+  if (b.gone) {
+    // Gone: its foundations, low and broken, in the grass.
+    d.foundations = new Path2D();
+    d.tufts = new Path2D();
+    brokenSides(d.foundations, null, pts, FOUNDATION / 2, 0.6, k);
+    const [gx, gy] = centroid(pts);
+    for (let q = 0; q < 2; q++) tuft(d.tufts, gx + (hash(k + 50 + q) - 0.5) * 4, gy + (hash(k + 60 + q) - 0.5) * 4, 0.7 + hash(k + 70 + q) * 0.4, k + q * 3);
+    return d;
+  }
+  if (b.roofless) {
+    // Its floor, and its walls broken; grass or a bush grown up inside some.
+    d.floors = new Path2D();
+    d.walls = new Path2D();
+    d.rubble = new Path2D();
+    d.tufts = new Path2D();
+    line(d.floors, pts, true);
+    brokenSides(d.walls, d.rubble, pts, RUIN_WALL / 2, 0.72, k);
+    const [gx, gy] = centroid(pts);
+    if (hash(k + 41) < 0.45) clump((d.growth = new Path2D()), gx + (hash(k + 42) - 0.5) * 2, gy + (hash(k + 43) - 0.5) * 2, Math.min(2.6, 0.8 + hash(k + 44) * 2), k + 45);
+    for (let q = 0; q < 3; q++) tuft(d.tufts, gx + (hash(k + 50 + q) - 0.5) * 4, gy + (hash(k + 60 + q) - 0.5) * 4, 0.7 + hash(k + 70 + q) * 0.4, k + q * 3);
+    return d;
+  }
+  d.plan = new Path2D();
+  line(d.plan, pts, true);
+  d.shade = Math.floor(hash(k) * 5);
+  d.ridges = new Path2D();
+  const { ux, uy } = sizeAcross(pts);
+  const vx = -uy;
+  const vy = ux;
+  let s0 = Infinity;
+  let s1 = -Infinity;
+  let t0 = Infinity;
+  let t1 = -Infinity;
+  for (const q of pts) {
+    const s = q[0] * ux + q[1] * uy;
+    const t = q[0] * vx + q[1] * vy;
+    s0 = Math.min(s0, s);
+    s1 = Math.max(s1, s);
+    t0 = Math.min(t0, t);
+    t1 = Math.max(t1, t);
+  }
+  const w = t1 - t0;
+  const tm = (t0 + t1) / 2;
+  const sm = (s0 + s1) / 2;
+  const ra = s1 - s0 > w ? s0 + w / 2 : sm;
+  const rb = s1 - s0 > w ? s1 - w / 2 : sm;
+  const at = (s: number, t: number): P => [ux * s + vx * t, uy * s + vy * t];
+  const r1 = at(ra, tm);
+  const r2 = at(rb, tm);
+  if (rb > ra) line(d.ridges, [r1, r2]);
+  for (const q of pts) {
+    const s = q[0] * ux + q[1] * uy;
+    line(d.ridges, [q, s < sm ? r1 : r2]);
+  }
+  // The side away from the light (it comes from the north-west).
+  const away = vx + vy > 0 ? 1 : -1;
+  const half = clipHalf({ pts, labels: pts.map(() => 0) }, vx * away, vy * away, tm * away, 0);
+  if (half.pts.length >= 3) {
+    d.shaded = new Path2D();
+    d.hatch = new Path2D();
+    line(d.shaded, half.pts, true);
+    // Hatching along the ridge on that side (atlas, zoomed in).
+    for (let t = tm + away * 0.9; away > 0 ? t < t1 : t > t0; t += away * 0.9) {
+      const c = chordOf(half.pts, vx * t, vy * t, ux, uy);
+      if (c) line(d.hatch, c);
+    }
+  }
+  return d;
+}
+
+/** The parts worked out so far, by what each is made from (an array or object of the city map) and its name. */
+const parts = new WeakMap<object, Map<string, unknown>>();
+function part<T>(key: object, name: string, make: () => T): T {
+  let m = parts.get(key);
+  if (!m) parts.set(key, (m = new Map()));
+  if (!m.has(name)) m.set(name, make());
+  return m.get(name) as T;
+}
 
 const line = (path: Path2D, pts: readonly P[], close = false) => {
   if (!pts.length) return;
@@ -220,6 +330,9 @@ const cw = (pts: P[]): P[] => {
 
 function prepare(city: CityMap): Prepared {
   const S = Math.max(city.width, city.height);
+  // Each part is worked out once for what it is made from, and kept while that is unchanged:
+  // an edit by hand works out again only the part it changed.
+  const ground = part(city.ground, 'ground', () => {
   // ---- Water.
   const sea = new Path2D();
   const shores: P[][] = [];
@@ -230,7 +343,10 @@ function prepare(city: CityMap): Prepared {
     shores.push(near.slice(0, Math.max(2, near.length - 2)));
   }
   const rivers = city.ground.rivers.map((r) => ({ line: r.points, width: r.width, banks: [offsetLine(r.points, -r.width / 2), offsetLine(r.points, r.width / 2)] as [P[], P[]] }));
+    return { sea, shores, rivers };
+  });
 
+  const fieldsPart = part(city.fields, 'fieldsPart', () => {
   // ---- Fields: outlines, furrows across each one, and (painterly) colors by crop.
   const outline = new Path2D();
   const furrows = new Path2D();
@@ -263,7 +379,10 @@ function prepare(city: CityMap): Prepared {
       furrows.lineTo(c[1][0], c[1][1]);
     }
   });
+    return { outline, furrows, byCrop };
+  });
 
+  const treesPart = part(city.trees, 'treesPart', () => {
   // ---- Trees.
   const crowns = new Path2D();
   const shadows = new Path2D();
@@ -291,7 +410,10 @@ function prepare(city: CityMap): Prepared {
     lights.moveTo(t.x - t.r * 0.3 + lr, t.y - t.r * 0.3);
     lights.arc(t.x - t.r * 0.3, t.y - t.r * 0.3, lr, 0, Math.PI * 2);
   });
+    return { crowns, shadows, lights };
+  });
 
+  const streetsPart = part(city.streets, 'streetsPart', () => {
   // ---- Streets, by kind and width; squares; bridges where they cross a river.
   const byKind = new Map<string, { kind: string; width: number; path: Path2D }>();
   const bridges = new Path2D();
@@ -333,10 +455,15 @@ function prepare(city: CityMap): Prepared {
           line(bridgeEdges, [corners[3], corners[2]]);
         }
   }
+    return { streets: [...byKind.values()].sort((a, b) => (a.kind === 'road' ? 1 : 0) - (b.kind === 'road' ? 1 : 0)), bridges, bridgeEdges };
+  });
+
+  const squaresPart = part(city.streets, 'squaresPart', () => {
   const squares = new Path2D();
   for (const q of city.squares) line(squares, q, true);
   const streetGrowth = new Path2D();
   const tufts = new Path2D();
+  // (its own grass tufts; the buildings have theirs)
   // Ruins: grass and bushes over the streets and squares.
   if (city.kind === 'ruins') {
     let k = 7;
@@ -368,83 +495,47 @@ function prepare(city: CityMap): Prepared {
       }
     }
   }
+    return { squares, growth: city.kind === 'ruins' ? { streets: streetGrowth, tufts } : null };
+  });
 
-  // ---- Buildings: plans, roofs (a ridge along each one's length, hips to its corners), the shaded side.
+  const buildingsPart = part(city.buildings, 'buildingsPart', () => {
+  // ---- Buildings: plans, roofs (a ridge along each one's length, hips to its corners), the shaded
+  // side; in ruins, floors, broken walls and foundations. Each building's drawing is kept (by the
+  // building), so a change by hand works out only what it changed, and these are put together.
   const plans = new Path2D();
   const byShade = [new Path2D(), new Path2D(), new Path2D(), new Path2D(), new Path2D()];
   const shaded = new Path2D();
   const ridges = new Path2D();
   const hatch = new Path2D();
   const ruinedOn = city.buildings.some((b) => b.roofless || b.gone) || city.kind === 'ruins';
+  const tufts = new Path2D();
   const foundations = new Path2D();
   const floors = new Path2D();
   const ruinWalls = new Path2D();
   const rubble = new Path2D();
   const growth = new Path2D();
-  city.buildings.forEach((b, i) => {
-    const pts = cw(b.points);
-    if (b.gone) {
-      // Gone: its foundations, low and broken, in the grass.
-      brokenSides(foundations, null, pts, FOUNDATION / 2, 0.6, i * 97);
-      const [gx, gy] = centroid(pts);
-      for (let q = 0; q < 2; q++) tuft(tufts, gx + (hash(i * 97 + 50 + q) - 0.5) * 4, gy + (hash(i * 97 + 60 + q) - 0.5) * 4, 0.7 + hash(i * 97 + 70 + q) * 0.4, i * 97 + q * 3);
-      return;
-    }
-    if (b.roofless) {
-      // Its floor, and its walls broken; grass or a bush grown up inside some.
-      line(floors, pts, true);
-      const k = i * 97;
-      brokenSides(ruinWalls, rubble, pts, RUIN_WALL / 2, 0.72, k);
-      const [gx, gy] = centroid(pts);
-      if (hash(k + 41) < 0.45) clump(growth, gx + (hash(k + 42) - 0.5) * 2, gy + (hash(k + 43) - 0.5) * 2, Math.min(2.6, 0.8 + hash(k + 44) * 2), k + 45);
-      for (let q = 0; q < 3; q++) tuft(tufts, gx + (hash(k + 50 + q) - 0.5) * 4, gy + (hash(k + 60 + q) - 0.5) * 4, 0.7 + hash(k + 70 + q) * 0.4, k + q * 3);
-      return;
-    }
-    line(plans, pts, true);
-    line(byShade[Math.floor(hash(i) * 5)], pts, true);
-    const { ux, uy } = sizeAcross(pts);
-    const vx = -uy;
-    const vy = ux;
-    let s0 = Infinity;
-    let s1 = -Infinity;
-    let t0 = Infinity;
-    let t1 = -Infinity;
-    for (const q of pts) {
-      const s = q[0] * ux + q[1] * uy;
-      const t = q[0] * vx + q[1] * vy;
-      s0 = Math.min(s0, s);
-      s1 = Math.max(s1, s);
-      t0 = Math.min(t0, t);
-      t1 = Math.max(t1, t);
-    }
-    const w = t1 - t0;
-    const tm = (t0 + t1) / 2;
-    const sm = (s0 + s1) / 2;
-    const ra = s1 - s0 > w ? s0 + w / 2 : sm;
-    const rb = s1 - s0 > w ? s1 - w / 2 : sm;
-    const at = (s: number, t: number): P => [ux * s + vx * t, uy * s + vy * t];
-    const r1 = at(ra, tm);
-    const r2 = at(rb, tm);
-    if (rb > ra) line(ridges, [r1, r2]);
-    for (const q of pts) {
-      const s = q[0] * ux + q[1] * uy;
-      line(ridges, [q, s < sm ? r1 : r2]);
-    }
-    // The side away from the light (it comes from the north-west).
-    const away = vx + vy > 0 ? 1 : -1;
-    const half = clipHalf({ pts, labels: pts.map(() => 0) }, vx * away, vy * away, tm * away, 0);
-    if (half.pts.length >= 3) {
-      line(shaded, half.pts, true);
-      // Hatching along the ridge on that side (atlas, zoomed in).
-      for (let t = tm + away * 0.9; away > 0 ? t < t1 : t > t0; t += away * 0.9) {
-        const c = chordOf(half.pts, vx * t, vy * t, ux, uy);
-        if (c) line(hatch, c);
-      }
-    }
+  const add = (to: Path2D, p: Path2D | undefined) => p && to.addPath(p);
+  for (const b of city.buildings) {
+    const d = buildingDrawing(b);
+    add(plans, d.plan);
+    if (d.plan && d.shade !== undefined) byShade[d.shade].addPath(d.plan);
+    add(shaded, d.shaded);
+    add(ridges, d.ridges);
+    add(hatch, d.hatch);
+    add(tufts, d.tufts);
+    add(foundations, d.foundations);
+    add(floors, d.floors);
+    add(ruinWalls, d.walls);
+    add(rubble, d.rubble);
+    add(growth, d.growth);
+  }
+    return { buildings: { plans, byShade, shaded, ridges, hatch }, ruin: ruinedOn ? { floors, walls: ruinWalls, foundations, rubble, growth, tufts } : null };
   });
 
+  const wallsPart = part(city.walls, 'wallsPart', () => {
   // ---- Walls, with their gates left open; towers; the gates' own towers.
   const wallLine = new Path2D();
+  const wallRubble = new Path2D();
   const towers = new Path2D();
   const gates = new Path2D();
   for (const w of city.walls) {
@@ -500,7 +591,7 @@ function prepare(city: CityMap): Prepared {
           const sz = 0.5 + h * 0.8;
           const x = q[0] + ux * out - uy * side;
           const y = q[1] + uy * out + ux * side;
-          rubble.rect(x - sz / 2, y - sz / 2, sz, sz * (0.7 + h * 0.5));
+          wallRubble.rect(x - sz / 2, y - sz / 2, sz, sz * (0.7 + h * 0.5));
         }
       }
     }
@@ -509,44 +600,68 @@ function prepare(city: CityMap): Prepared {
       towers.arc(t[0], t[1], 4.2, 0, Math.PI * 2);
     }
   }
+    return { walls: { line: wallLine, towers, gates }, rubble: city.kind === 'ruins' ? wallRubble : null };
+  });
 
+  const districtsPart = part(city.districts, 'districtsPart', () => {
   // ---- Districts: their washes, and their names where each has the most room.
+  // A district's ground is its blocks (Caleb: repainted block by block); its border is the
+  // blocks' outer edges, those not shared by two of its own blocks.
   const districts = city.districts.map((d) => {
     const path = new Path2D();
     for (const a of d.areas) line(path, a, true);
-    const biggest = d.areas.reduce((m, a) => (areaOf(a) > areaOf(m) ? a : m), d.areas[0] ?? []);
-    let best: P = biggest[0] ?? [0, 0];
+    const key = (q: P) => `${Math.round(q[0] * 10)},${Math.round(q[1] * 10)}`;
+    const count = new Map<string, number>();
+    for (const a of d.areas)
+      for (let k = 0; k < a.length; k++) {
+        const u = key(a[k]);
+        const v = key(a[(k + 1) % a.length]);
+        const e = u < v ? `${u}|${v}` : `${v}|${u}`;
+        count.set(e, (count.get(e) ?? 0) + 1);
+      }
+    const outer: [P, P][] = [];
+    for (const a of d.areas)
+      for (let k = 0; k < a.length; k++) {
+        const u = key(a[k]);
+        const v = key(a[(k + 1) % a.length]);
+        if ((count.get(u < v ? `${u}|${v}` : `${v}|${u}`) ?? 0) === 1) outer.push([a[k], a[(k + 1) % a.length]]);
+      }
+    const edge = new Path2D();
+    for (const [a, b] of outer) line(edge, [a, b]);
+    let best: P = d.areas[0]?.[0] ?? [0, 0];
     let bestD = -1;
-    if (biggest.length >= 3) {
-      let x0 = Infinity;
-      let y0 = Infinity;
-      let x1 = -Infinity;
-      let y1 = -Infinity;
-      for (const [x, y] of biggest) {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const a of d.areas)
+      for (const [x, y] of a) {
         x0 = Math.min(x0, x);
         y0 = Math.min(y0, y);
         x1 = Math.max(x1, x);
         y1 = Math.max(y1, y);
       }
+    if (outer.length)
       for (let j = 1; j < 24; j++)
         for (let i = 1; i < 24; i++) {
           const x = x0 + ((x1 - x0) * i) / 24;
           const y = y0 + ((y1 - y0) * j) / 24;
           if (!d.areas.some((a) => inside(a, x, y))) continue;
           let m = Infinity;
-          for (const a of d.areas) for (let k = 0; k < a.length; k++) m = Math.min(m, segDist(x, y, a[k][0], a[k][1], a[(k + 1) % a.length][0], a[(k + 1) % a.length][1]));
-          // Wide rather than tall: names are written across.
+          for (const [a, b] of outer) m = Math.min(m, segDist(x, y, a[0], a[1], b[0], b[1]));
           if (m > bestD) {
             bestD = m;
             best = [x, y];
           }
         }
-    }
     const area = d.areas.reduce((s, a) => s + areaOf(a), 0);
     const label: MapText = { id: d.id, kind: 'region', text: d.name, x: best[0], y: best[1], scale: Math.max(0.45, Math.min(1, Math.sqrt(area) / (S * 0.35))) };
-    return { color: d.color, path, label };
+    return { color: d.color, path, edge, label };
+  });
+    return districts;
   });
 
+  const contours = part(city.ground, 'contours', () => {
   // ---- Contours, from the ground's heights made smoother.
   const minor = new Path2D();
   const major = new Path2D();
@@ -603,20 +718,24 @@ function prepare(city: CityMap): Prepared {
           }
       }
   }
+    return { minor, major };
+  });
 
   return {
-    ground: { sea, shores, rivers },
-    fields: { outline, furrows, byCrop },
-    trees: { crowns, shadows, lights },
-    streets: [...byKind.values()].sort((a, b) => (a.kind === 'road' ? 1 : 0) - (b.kind === 'road' ? 1 : 0)),
-    squares,
-    bridges,
-    bridgeEdges,
-    buildings: { plans, byShade, shaded, ridges, hatch },
-    ruined: ruinedOn ? { floors, walls: ruinWalls, foundations, rubble, growth, streets: streetGrowth, tufts } : null,
-    walls: { line: wallLine, towers, gates },
-    districts,
-    contours: { minor, major },
+    ground,
+    fields: fieldsPart,
+    trees: treesPart,
+    streets: streetsPart.streets,
+    squares: squaresPart.squares,
+    bridges: streetsPart.bridges,
+    bridgeEdges: streetsPart.bridgeEdges,
+    buildings: buildingsPart.buildings,
+    ruin: buildingsPart.ruin,
+    streetGrowth: squaresPart.growth,
+    wallRubble: wallsPart.rubble,
+    walls: wallsPart.walls,
+    districts: districtsPart,
+    contours,
   };
 }
 
@@ -649,13 +768,20 @@ function pattern(ctx: CanvasRenderingContext2D, tone: string | null, tileMeters:
 
 // ---------------------------------------------------------------- drawing
 
-/** Draws a city map on ctx (its canvas `width` by `height` device pixels). */
 /** The most a district name's spacing comes to on screen, in pixels (its largest letters about 24 pixels tall). */
 const DISTRICT_NAME_SPACING_PX = 16;
 
+/**
+ * The spacing a city map's own text is sized by, in meters (what a cell's spacing is on the
+ * world map): the same on every city map, so a label is the same size in meters on a village as
+ * on a city (a City label's letters about 11 m tall, a house's length, at 100%).
+ */
+export const CITY_TEXT_SPACING = 12;
+
+/** Draws a city map on ctx (its canvas `width` by `height` device pixels). */
+
 export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: CityView, dpr: number, opts: CityDrawOptions) {
-  let pr = prepared.get(city);
-  if (!pr) prepared.set(city, (pr = prepare(city)));
+  const pr = prepare(city);
   const { width: W, height: H } = ctx.canvas;
   const s = view.scale * dpr;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -725,7 +851,7 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
       ctx.globalAlpha = 0.75;
       ctx.strokeStyle = d.color;
       ctx.lineWidth = lw(1.2, 1.5);
-      ctx.stroke(d.path);
+      ctx.stroke(d.edge);
       ctx.globalAlpha = 1;
     }
 
@@ -824,12 +950,12 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
   ctx.lineWidth = lw(0.6, 1);
   ctx.stroke(pr.bridgeEdges);
   // Ruins: grass and bushes over the streets.
-  const ru = pr.ruined;
+  const ru = pr.ruin;
   const grass = atlas ? 'rgba(59, 47, 34, 0.08)' : mix(shade(groundColor, -0.12), '#6f8f45', 0.35);
-  if (ru) {
+  if (pr.streetGrowth) {
     ctx.fillStyle = grass;
     ctx.globalAlpha = atlas ? 1 : 0.8;
-    ctx.fill(ru.streets);
+    ctx.fill(pr.streetGrowth.streets);
     ctx.globalAlpha = 1;
   }
 
@@ -916,6 +1042,7 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
       ctx.globalAlpha = atlas ? 0.4 : 0.55;
       ctx.lineWidth = lw(0.08, 0.45);
       ctx.stroke(ru.tufts);
+      if (pr.streetGrowth) ctx.stroke(pr.streetGrowth.tufts);
       ctx.globalAlpha = 1;
     }
     // Gone buildings' foundations, low in the grass.
@@ -932,10 +1059,14 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
     ctx.lineCap = 'round';
     ctx.fillStyle = stone;
     ctx.fill(ru.rubble);
+    if (pr.wallRubble) ctx.fill(pr.wallRubble);
     ctx.strokeStyle = ink;
     ctx.globalAlpha = atlas ? 0.8 : 0.6;
     ctx.lineWidth = lw(0.08, 0.4);
-    if (s > 1.2) ctx.stroke(ru.rubble);
+    if (s > 1.2) {
+      ctx.stroke(ru.rubble);
+      if (pr.wallRubble) ctx.stroke(pr.wallRubble);
+    }
     ctx.globalAlpha = 1;
     ctx.lineCap = 'butt';
     ctx.strokeStyle = ink;
@@ -974,6 +1105,9 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
     drawLandmarks(ctx, city.landmarks.map((l) => ({ l, picture: pictureOf(l), highlight: opts.selected === l.id })), colors, s, city.kind === 'ruins');
   }
 
+  // Decorations (part 3): over the buildings and under the text, as on the world map.
+  if (city.decorations.length) drawDecorations(ctx, city.decorations, 0.001, opts.look, s);
+
   // District names, and the map's text.
   const textColors = atlas ? { ink: '#2a241c', edge: 'rgba(240, 228, 200, 0.6)' } : { ink: '#2e2618', edge: 'rgba(250, 240, 215, 0.7)' };
   const spacing = S / 70;
@@ -981,7 +1115,7 @@ export function drawCity(ctx: CanvasRenderingContext2D, city: CityMap, view: Cit
   // a city map opens close in, where names sized to the whole map would fill the window.
   const nameSpacing = Math.min(spacing, (DISTRICT_NAME_SPACING_PX * dpr) / s);
   if (opts.districts && pr.districts.length) drawTexts(ctx, pr.districts.map((d) => d.label), nameSpacing, textColors, s);
-  if (city.texts.length) drawTexts(ctx, city.texts, spacing, textColors, s);
+  if (city.texts.length) drawTexts(ctx, city.texts, CITY_TEXT_SPACING, textColors, s);
   ctx.restore();
 
   // Frame: 2 pixels on screen.

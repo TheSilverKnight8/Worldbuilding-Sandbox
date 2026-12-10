@@ -24,10 +24,18 @@ interface Props {
   onChange: (patch: Partial<Decoration>, key?: string) => void;
   onDelete: () => void;
   onDeselect: () => void;
+  /** Sizes in meters rather than km (a city map), and what the decorations are drawn over. */
+  meters?: boolean;
 }
 
 /** A km field that keeps what is typed until it is a valid number. */
-function KmField({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+function KmField({ label, value, onChange, meters = false }: { label: string; value: number; onChange: (v: number) => void; meters?: boolean }) {
+  if (meters) return <LengthField label={label} value={value * 1000} onChange={(v) => onChange(v / 1000)} unit="m" />;
+  return <LengthField label={label} value={value} onChange={onChange} unit="km" />;
+}
+
+/** A length field in one unit that keeps what is typed until it is a valid number. */
+function LengthField({ label, value, onChange, unit }: { label: string; value: number; onChange: (v: number) => void; unit: string }) {
   const shown = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10;
   const [text, setText] = useState(String(shown));
   useEffect(() => setText(String(shown)), [shown]);
@@ -49,7 +57,7 @@ function KmField({ label, value, onChange }: { label: string; value: number; onC
           onBlur={(e) => !ok(e.target.value) && setText(String(shown))}
           onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
         />
-        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted">km</span>
+        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted">{unit}</span>
       </span>
     </label>
   );
@@ -64,7 +72,7 @@ const HELP: Record<DecoTool, string> = {
 };
 
 /** Beside the map in Decorations mode: what to place next, and the selected decoration's settings. */
-export function DecorationsPanel({ tool, settings, onSettings, selected, kmPerUnit, onChange, onDelete, onDeselect }: Props) {
+export function DecorationsPanel({ tool, settings, onSettings, selected, kmPerUnit, onChange, onDelete, onDeselect, meters = false }: Props) {
   const ship = (variant: number, mirror: boolean, set: (v: { variant?: number; mirror?: boolean }) => void, id: string) => (
     <div className="space-y-2">
       <label className="block space-y-1">
@@ -94,8 +102,8 @@ export function DecorationsPanel({ tool, settings, onSettings, selected, kmPerUn
             </IconButton>
           </div>
           <div className="space-y-3">
-            <KmField label={sizeLabel(selected.kind)} value={selected.size * kmPerUnit} onChange={(v) => onChange({ size: v / kmPerUnit }, `size ${selected.id}`)} />
-            {selected.kind === 'scale' && <p className="-mt-1.5 text-xs text-muted">It shows the longest round distance within this, in kilometers and in miles.</p>}
+            <KmField meters={meters} label={sizeLabel(selected.kind)} value={selected.size * kmPerUnit} onChange={(v) => onChange({ size: v / kmPerUnit }, `size ${selected.id}`)} />
+            {selected.kind === 'scale' && <p className="-mt-1.5 text-xs text-muted">It shows the longest round distance within this, in {meters ? 'meters and in feet (kilometers and miles from a kilometer up)' : 'kilometers and in miles'}.</p>}
             {selected.kind === 'ship' && ship(selected.variant ?? 0, !!selected.mirror, (v) => onChange(v.mirror === false ? { mirror: undefined } : v), ' (selected)')}
             <Button size="sm" variant="danger" onClick={onDelete}>
               <Trash2 className="size-4" />
@@ -121,11 +129,11 @@ export function DecorationsPanel({ tool, settings, onSettings, selected, kmPerUn
           ))}
         </div>
         <div className="space-y-3">
-          <KmField label={`New ${sizeLabel(settings.kind).toLowerCase()}`} value={settings.sizeKm[settings.kind]} onChange={(v) => onSettings({ ...settings, sizeKm: { ...settings.sizeKm, [settings.kind]: v } })} />
+          <KmField meters={meters} label={`New ${sizeLabel(settings.kind).toLowerCase()}`} value={settings.sizeKm[settings.kind]} onChange={(v) => onSettings({ ...settings, sizeKm: { ...settings.sizeKm, [settings.kind]: v } })} />
           {settings.kind === 'ship' && ship(settings.variant, settings.mirror, (v) => onSettings({ ...settings, ...v }), '')}
         </div>
         <p className="mt-3 text-xs text-muted">{HELP[tool]}</p>
-        <p className="mt-2 text-xs text-muted">Decorations are drawn over the icons and under the text. A scale bar measures the map in kilometers and miles.</p>
+        <p className="mt-2 text-xs text-muted">{meters ? 'Decorations are drawn over the buildings and under the text. A scale bar measures the map in meters and feet.' : 'Decorations are drawn over the icons and under the text. A scale bar measures the map in kilometers and miles.'}</p>
       </section>
     </aside>
   );
