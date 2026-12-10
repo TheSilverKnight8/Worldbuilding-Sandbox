@@ -287,7 +287,7 @@ export async function openWorld(id: string) {
     const notices: string[] = [];
     if (lostMap) notices.push('Part of this map’s stored data could not be read and was reset.');
     if (whole.lost) notices.push(`The icons, rivers, roads and text of ${whole.lost === 1 ? 'a regional map' : `${whole.lost} regional maps`} could not be read.`);
-    if (whole.lostCities) notices.push(`The buildings and ground of ${whole.lostCities === 1 ? 'a city map' : `${whole.lostCities} city maps`} could not be read.`);
+    if (whole.lostCities) notices.push(`The buildings, streets, walls, fields, trees and ground of ${whole.lostCities === 1 ? 'a city map' : `${whole.lostCities} city maps`} could not be read.`);
     if (notices.length) set({ notice: notices.join(' ') });
     // The map shown last time, if it was a regional map that is still there.
     const last = lastMapFor(id).get();
@@ -427,7 +427,7 @@ function changedItems(doc: WorldDoc) {
   return out;
 }
 
-/** The world as it is stored: its regional maps without their items, and its city maps without their buildings and ground, which are in their blobs. */
+/** The world as it is stored: its regional maps without their items, and its city maps without their buildings, ground and the rest of their bulk, which are in their blobs. */
 function storedForm(doc: WorldDoc): unknown {
   if (!doc.regionalMaps.length && !doc.cityMaps.length) return doc;
   return {
@@ -458,7 +458,7 @@ async function withItems(worldId: string, raw: unknown) {
   let lost = 0;
   let lostCities = 0;
   if (!isObj(raw)) return { doc: raw, blobs, fromBlob, lost, lostCities };
-  // City maps' buildings and ground (format 15).
+  // City maps' buildings, ground, streets, squares, walls, fields and trees (format 15).
   const cityMaps = !Array.isArray(raw.cityMaps)
     ? raw.cityMaps
     : await Promise.all(
@@ -470,8 +470,10 @@ async function withItems(worldId: string, raw: unknown) {
             const v: unknown = b ? JSON.parse(await b.data.text()) : null;
             if (!isObj(v)) throw new Error('unreadable');
             const whole: Record<string, unknown> = { ...item };
-            for (const f of CITY_FIELDS) whole[f] = v[f];
-            if (typeof item.id === 'string') fromBlob.add(item.id);
+            // A blob written before the rest was stored apart has only the buildings and ground: the
+            // rest is in the record, and it is all written to the blob at the next save.
+            for (const f of CITY_FIELDS) if (f in v) whole[f] = v[f];
+            if (typeof item.id === 'string' && CITY_FIELDS.every((f) => f in v)) fromBlob.add(item.id);
             return whole;
           } catch {
             lostCities++;
@@ -501,9 +503,12 @@ async function withItems(worldId: string, raw: unknown) {
   return { doc: { ...raw, regionalMaps, cityMaps }, blobs, fromBlob, lost, lostCities };
 }
 
-// A city map's buildings and ground (format 15) are stored apart the same way: they are the bulk
-// of it, and change only when it is edited.
-const CITY_FIELDS = ['buildings', 'ground'] as const;
+// A city map's buildings, ground, streets, squares, walls, fields and trees (format 15) are stored
+// apart the same way: they are the bulk of it, and change only when it is edited (Caleb, after size
+// testing: at first only the buildings and ground were, and the rest made saves slow with many
+// city maps). What other screens need of a city map (its landmarks, which link to entries) stays
+// in the record.
+const CITY_FIELDS = ['buildings', 'ground', 'streets', 'squares', 'walls', 'fields', 'trees'] as const;
 const cityBlobOf = (id: string) => `${id}-city`;
 const cityItemsOf = (c: CityMap): unknown[] => CITY_FIELDS.map((f) => c[f]);
 
@@ -951,7 +956,7 @@ export function newLandmarkEntry(cityId: string, landmarkId: string, name: strin
   return linked.ok ? r : linked;
 }
 
-/** Deletes a city map and its stored buildings and ground. */
+/** Deletes a city map and its stored buildings, ground and the rest of its bulk. */
 export async function deleteCityMap(id: string) {
   const doc = openDoc();
   if (!doc?.cityMaps.some((c) => c.id === id)) return;

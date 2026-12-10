@@ -4,8 +4,8 @@ import { collectErrors, generateMap, home, newWorld, openWorld, placeSettlement,
 
 // City maps (format 15, Caleb): made from a settlement's page once it is on the world map, laid
 // out by the app with a preview to lay out again, kept as made; listed in the Map view and shown
-// there; deleted with their settlement. Their buildings and ground are stored apart from the
-// world's record.
+// there; deleted with their settlement. Their buildings, ground, streets, squares, walls, fields
+// and trees are stored apart from the world's record.
 
 test('worlds from before format 15 get no city maps; stored city maps are read back, and ones that make no sense are left out', async ({ page }) => {
   await home(page);
@@ -147,17 +147,24 @@ test('a settlement’s city map is made from its page, kept, listed and shown in
   await page.getByRole('button', { name: 'Open the city map' }).click();
   await expect(page.getByTestId('city-note')).toContainText('Harrowgate');
 
-  // In storage: its buildings and ground in a blob of their own, not in the world's record.
+  // In storage: its buildings, ground, streets, squares, walls, fields and trees in a blob of their
+  // own, not in the world's record; its landmarks (which link to entries) in the record.
+  const BULK = ['buildings', 'ground', 'streets', 'squares', 'walls', 'fields', 'trees'];
+  const inStorage = () =>
+    page.evaluate(
+      async ({ worldId, bulk }) => {
+        const db = (window as unknown as Win).__wb.db;
+        const doc = (await db.readDoc(worldId))!.doc as { cityMaps: Record<string, unknown>[] };
+        const c = doc.cityMaps[0];
+        const b = await db.getBlob(worldId, c.itemsBlob as string);
+        const v = b ? JSON.parse(await b.data.text()) : null;
+        return { inRecord: bulk.filter((f) => f in c), landmarks: Array.isArray(c.landmarks), blob: c.itemsBlob, inBlob: bulk.filter((f) => v && f in v), buildings: v?.buildings?.length ?? 0, streets: v?.streets?.length ?? 0 };
+      },
+      { worldId: id, bulk: BULK },
+    );
+  const storedApart = { inRecord: [], landmarks: true, blob: `${city.id}-city`, inBlob: BULK, buildings: city.buildings.length, streets: city.streets.length };
   await saved(page);
-  const stored = await page.evaluate(async (worldId) => {
-    const db = (window as unknown as Win).__wb.db;
-    const doc = (await db.readDoc(worldId))!.doc as { cityMaps: Record<string, unknown>[] };
-    const c = doc.cityMaps[0];
-    const b = await db.getBlob(worldId, c.itemsBlob as string);
-    const v = b ? JSON.parse(await b.data.text()) : null;
-    return { inRecord: ['buildings', 'ground'].filter((f) => f in c), streets: Array.isArray(c.streets), blob: c.itemsBlob, buildings: v?.buildings?.length ?? 0, ground: !!v?.ground };
-  }, id);
-  expect(stored).toEqual({ inRecord: [], streets: true, blob: `${city.id}-city`, buildings: city.buildings.length, ground: true });
+  expect(await inStorage()).toEqual(storedApart);
 
   // Reopened: the same, and shown again (the map shown last).
   await page.reload();
@@ -166,6 +173,38 @@ test('a settlement’s city map is made from its page, kept, listed and shown in
   const again = (await openWorld(page)).cityMaps[0];
   expect(again.buildings).toEqual(city.buildings);
   expect(again.ground).toEqual(city.ground);
+  expect(again.streets).toEqual(city.streets);
+  expect(again.fields).toEqual(city.fields);
+  expect(again.trees).toEqual(city.trees);
+  await expect(page.getByRole('status')).toHaveCount(0);
+
+  // Stored as city maps were at first (only the buildings and ground in the blob, the rest in the
+  // record): read whole, and stored apart at the next save.
+  await page.evaluate(
+    async ({ worldId, rest }) => {
+      const db = (window as unknown as Win).__wb.db;
+      const stored = (await db.readDoc(worldId))!;
+      const c = (stored.doc as { cityMaps: Record<string, unknown>[] }).cityMaps[0];
+      const b = (await db.getBlob(worldId, c.itemsBlob as string))!;
+      const v = JSON.parse(await b.data.text());
+      for (const f of rest) {
+        c[f] = v[f];
+        delete v[f];
+      }
+      await db.putBlob({ ...b, data: new Blob([JSON.stringify(v)], { type: 'application/json' }) });
+      await db.writeWorld((await db.listWorlds()).find((m) => m.id === worldId)!, stored);
+    },
+    { worldId: id, rest: BULK.slice(2) },
+  );
+  expect((await inStorage()).inBlob).toEqual(['buildings', 'ground']);
+  await page.reload();
+  await page.waitForFunction(() => (window as unknown as Win).__wb?.getState().open.kind === 'ready');
+  const read = (await openWorld(page)).cityMaps[0];
+  expect(read.streets).toEqual(city.streets);
+  expect(read.trees).toEqual(city.trees);
+  expect(read.buildings).toEqual(city.buildings);
+  await saved(page);
+  expect(await inStorage()).toEqual(storedApart);
   await expect(page.getByRole('status')).toHaveCount(0);
 
   // An exported file has them in the world; imported, they are stored apart again.
