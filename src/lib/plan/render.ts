@@ -37,6 +37,8 @@ const PLAN_ATLAS = {
   outside: '#e9e1cc',
   rock: '#d8cdb2',
   open: '#eee6d0',
+  /** Water: a cool grey over the paper, with wave marks in the ink. */
+  water: '#cfd3c6',
 };
 const PLAN_PAINTERLY = {
   ink: '#3b2f25',
@@ -97,6 +99,8 @@ interface Prepared {
   /** Ruins: where the floors have fallen through, and the stones of the heaps of rubble. */
   fallen: Path2D | null;
   rubble: { stones: Path2D; mounds: Path2D } | null;
+  /** Water (format 17): its areas, and their shores (their outlines, but not along the sheet's edge). */
+  water: { fill: Path2D; shores: Path2D; waves: Path2D } | null;
 }
 
 const prepared = new WeakMap<PlanLevel, Prepared>();
@@ -396,9 +400,64 @@ function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
     box: Number.isFinite(x0) ? [x0, y0, x1, y1] : [0, 0, plan.width, plan.height],
     fallen: fallenOf(level),
     rubble: rubbleOf(level),
+    water: waterOf(plan, level),
   };
   prepared.set(level, p);
   return p;
+}
+
+/** A level's water: its areas, and their shores (their outlines where they are not on or past the sheet's edge, where the water runs on). */
+function waterOf(plan: BuildingPlan, level: PlanLevel): { fill: Path2D; shores: Path2D; waves: Path2D } | null {
+  if (!level.water?.length) return null;
+  const fill = new Path2D();
+  const shores = new Path2D();
+  const waves = new Path2D();
+  const e = 0.05;
+  const off = ([x, y]: P) => ({ l: x <= e, t: y <= e, r: x >= plan.width - e, b: y >= plan.height - e });
+  for (const w of level.water) {
+    const pts = w.points;
+    if (pts.length < 3) continue;
+    const area = new Path2D();
+    polyPath(area, pts, true);
+    fill.addPath(area);
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      const p = off(a);
+      const q = off(b);
+      // Along the edge of the sheet (or past it): no shore.
+      if ((p.l && q.l) || (p.t && q.t) || (p.r && q.r) || (p.b && q.b)) continue;
+      shores.moveTo(a[0], a[1]);
+      shores.lineTo(b[0], b[1]);
+    }
+    // Wave marks (atlas) on a jittered grid, seeded by the water's own ID so they stay put.
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const [x, y] of pts) {
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x);
+      y1 = Math.max(y1, y);
+    }
+    const rand = seededRandom(hashOf(w.id));
+    const step = 2.6;
+    for (let gy = Math.max(0, y0); gy < Math.min(plan.height, y1); gy += step)
+      for (let gx = Math.max(0, x0); gx < Math.min(plan.width, x1); gx += step * 1.4) {
+        const cx = gx + rand() * step * 1.4;
+        const cy = gy + rand() * step;
+        const len = 0.7 + rand() * 0.5;
+        if (rand() < 0.35 || !inside(pts, cx - len / 2, cy) || !inside(pts, cx + len / 2, cy)) continue;
+        // A small wave: two crests.
+        const wave = new Path2D();
+        wave.moveTo(cx - len / 2, cy);
+        wave.quadraticCurveTo(cx - len / 4, cy - 0.16, cx, cy);
+        wave.quadraticCurveTo(cx + len / 4, cy - 0.16, cx + len / 2, cy);
+        waves.addPath(wave);
+      }
+  }
+  return { fill, shores, waves };
 }
 
 /** Where a ruin's floors have fallen through: one outline for each hole. */
@@ -563,6 +622,53 @@ export function drawPlan(ctx: CanvasRenderingContext2D, plan: BuildingPlan, leve
   ctx.stroke(pr.hatch);
   ctx.globalAlpha = 1;
   ctx.lineCap = 'round';
+
+  // Water (format 17): over the ground and its hatching, under the floors (a bridge's deck, a port's quays).
+  if (pr.water) {
+    ctx.save();
+    ctx.clip(pr.water.fill);
+    const waterFill = atlas ? (pattern(ctx, PLAN_ATLAS.water, tile) ?? PLAN_ATLAS.water) : PAINTERLY.sea;
+    ctx.fillStyle = waterFill;
+    ctx.fillRect(0, 0, W, H);
+    if (atlas) {
+      // Wave marks, then ripples along the shore, fainter outward.
+      ctx.strokeStyle = ink;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = lw(0.035, 0.6);
+      ctx.stroke(pr.water.waves);
+      for (const [d, a] of [
+        [0.6, 0.6],
+        [1.4, 0.4],
+        [2.4, 0.22],
+      ] as const) {
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = d * 2 + lw(0.035, 0.7);
+        ctx.stroke(pr.water.shores);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = waterFill;
+        ctx.lineWidth = d * 2 - lw(0.035, 0.7);
+        ctx.stroke(pr.water.shores);
+      }
+    } else {
+      // Lighter shallows along the shore, in bands that fade outward (no blur: its cost grows with the zoom).
+      ctx.strokeStyle = PAINTERLY.shallows;
+      for (const [w, a] of [
+        [4.2, 0.35],
+        [2.8, 0.45],
+        [1.5, 0.6],
+      ] as const) {
+        ctx.globalAlpha = a;
+        ctx.lineWidth = w;
+        ctx.stroke(pr.water.shores);
+      }
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+    ctx.strokeStyle = atlas ? ink : PAINTERLY.coast;
+    ctx.lineWidth = lw(0.07, 1.1);
+    ctx.stroke(pr.water.shores);
+  }
 
   // The edge of the floors, in ink: under the walls where there are walls, and alone round rooms with none (a mine's tunnels).
   ctx.strokeStyle = atlas ? ink : PLAN_PAINTERLY.wallInk;

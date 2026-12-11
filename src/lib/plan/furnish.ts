@@ -695,10 +695,44 @@ class Room {
       case 'stope':
         this.against('ore', clamp(this.short * 0.35, 0.9, 1.6), 0.3);
         break;
+      // A port's quays and warehouses.
+      case 'quay':
+        for (let i = 0; i < clamp(Math.round(this.long / 22), 1, 5); i++) this.cluster([['crate', 0.9], ['barrel', 0.7], ['sack', 0.65], ['crate', 0.8]], 4);
+        break;
+      case 'warehouse':
+        this.stacks();
+        break;
       case 'loft':
       case 'upper floor':
         this.cluster([['sack', 0.65], ['crate', 0.8]], 4);
         break;
+    }
+  }
+
+  /** Goods stacked in blocks across the floor, two deep, with aisles between (a warehouse). */
+  stacks() {
+    const along = this.w >= this.h;
+    const kinds: [string, number][] = [
+      ['crate', 0.9],
+      ['crate', 0.9],
+      ['sack', 0.65],
+      ['barrel', 0.75],
+    ];
+    const cell = 1.0;
+    const a0 = (along ? this.x0 : this.y0) + 1.2;
+    const a1 = (along ? this.x1 : this.y1) - 1.2;
+    const b0 = (along ? this.y0 : this.x0) + 1.2;
+    const b1 = (along ? this.y1 : this.x1) - 1.2;
+    let row = 0;
+    for (let b = b0 + cell / 2; b < b1; b += cell, row++) {
+      // Two rows of goods, then an aisle.
+      if (row % 3 === 2) continue;
+      const [kind, size] = kinds[Math.floor(this.rand() * kinds.length)];
+      for (let a = a0 + cell / 2; a < a1; a += cell) {
+        if (this.rand() < 0.12) continue;
+        const [x, y] = along ? [a, b] : [b, a];
+        this.tryAt(kind, size, x, y, along ? 0 : Math.PI / 2, 0.04);
+      }
     }
   }
 

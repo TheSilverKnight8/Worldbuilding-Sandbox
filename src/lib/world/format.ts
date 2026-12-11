@@ -1,5 +1,5 @@
 import { pickColor, isHex } from './colors';
-import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, SETTLEMENT_KINDS, type CityBuilding, type CityDistrict, type CityField, type CityGround, type CityLandmark, type CityMap, type CityPoint, type CityStreet, type CityTree, type CityWall, type CityWater, type SettlementKind, PLAN_KINDS, type BuildingPlan, type PlanDoor, type PlanDoorKind, type PlanFurniture, type PlanKind, type PlanLevel, type PlanRoom, type PlanRubble, type PlanStair, type PlanWall, type PlanWindow, type PlanWindowKind, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type RegionalMap, type River, type Road, type RoadKind, type Decoration, type DecorationKind, type RegionLayer, type RegionOverlay, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
+import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, SETTLEMENT_KINDS, type CityBuilding, type CityDistrict, type CityField, type CityGround, type CityLandmark, type CityMap, type CityPoint, type CityStreet, type CityTree, type CityWall, type CityWater, type SettlementKind, PLAN_KINDS, type BuildingPlan, type PlanDoor, type PlanDoorKind, type PlanFurniture, type PlanKind, type PlanLevel, type PlanRoom, type PlanRubble, type PlanStair, type PlanWater, type PlanWall, type PlanWindow, type PlanWindowKind, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type RegionalMap, type River, type Road, type RoadKind, type Decoration, type DecorationKind, type RegionLayer, type RegionOverlay, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
 
 // Every world carries a format version, both in this browser's storage and in an
 // exported file. When the shape of a world changes, FORMAT_VERSION goes up and
@@ -28,9 +28,10 @@ import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, SETTLEMENT_KINDS, type CityBui
 //  14  Regional maps (WorldDoc.regionalMaps): sections of the world map, kept as they were.
 //  15  City maps (WorldDoc.cityMaps): a settlement's layout, in meters.
 //  16  Building plans (WorldDoc.buildingPlans): a landmark's layout, level by level, in meters.
+//  17  Water on building plans' levels (PlanLevel.water): the river under a bridge, a port's harbour.
 
 export const FORMAT = 'worldbuilding-sandbox-world';
-export const FORMAT_VERSION = 16;
+export const FORMAT_VERSION = 17;
 
 /** The file extension for exported worlds. They are JSON text. */
 export const FILE_SUFFIX = '.world.json';
@@ -109,6 +110,8 @@ function upgrade(raw: Record<string, unknown>, from: number): Record<string, unk
   if (from < 15) o = { ...o, cityMaps: [] };
   // 15 -> 16: no building plans yet.
   if (from < 16) o = { ...o, buildingPlans: [] };
+  // 16 -> 17: a plan's levels may hold water. Its levels are stored apart from the world (in the
+  // plan's blob), so they are not here: a level with none is read as having no water.
   return o;
 }
 
@@ -405,6 +408,10 @@ export function readPlanBulk(r: Record<string, unknown>): Pick<BuildingPlan, 'le
     const rubble: PlanRubble[] = list(l.rubble, 50000)
       .filter((x) => isNum(x.x) && isNum(x.y) && isPos(x.r))
       .map((x) => ({ x: x.x as number, y: x.y as number, r: Math.min(x.r as number, 50) }));
+    const water: PlanWater[] = list(l.water, 2000)
+      .filter((x) => isStr(x.id))
+      .map((x) => ({ id: x.id as string, points: readPoints(x.points, 4000) }))
+      .filter((x) => x.points.length >= 3);
     levels.push({
       id: l.id,
       name: isStr(l.name) ? l.name : '',
@@ -416,6 +423,7 @@ export function readPlanBulk(r: Record<string, unknown>): Pick<BuildingPlan, 'le
       rooms,
       furniture,
       rubble,
+      water,
       texts: readTexts(l.texts),
       decorations: readDecorations(l.decorations),
     });

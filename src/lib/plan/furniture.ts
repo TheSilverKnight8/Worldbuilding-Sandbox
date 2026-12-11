@@ -62,6 +62,9 @@ export const FURNITURE: Record<string, FurnitureKind> = {
   ore: k('Heap of ore', ratio(1), { round: true }),
   headframe: k('Headframe', ratio(1)),
   stakes: k('Stakes', fixed(0.7)),
+  // A port's quays.
+  bollard: k('Bollard', ratio(1), { round: true }),
+  crane: k('Crane', ratio(1)),
 };
 
 /** A piece's depth, in meters. */
@@ -510,6 +513,25 @@ function drawPiece(ctx: CanvasRenderingContext2D, kind: string, w: number, d: nu
       const n = Math.max(2, Math.round(w / 0.45));
       lines(Array.from({ length: n }, (_, i) => [x0 + (w * (i + 0.5)) / n, y0, x0 + (w * (i + 0.5)) / n + 0.08, y0 + d]), lw(0.05, 0.8), atlas ? ink : COLOR.woodDark);
       lines([[x0, y0 + d * 0.3, x0 + w, y0 + d * 0.3]], fine);
+      break;
+    }
+    case 'bollard':
+      circle(0, 0, r, c(COLOR.iron));
+      if (detail) circle(0, 0, r * 0.5, null, fine);
+      break;
+    case 'crane': {
+      // A treadwheel crane on its square base: the wheel across, the jib reaching out to the front (the water).
+      rect(x0, y0, w, d, c(COLOR.wood));
+      rect(x0 + w * 0.15, -d * 0.12, w * 0.7, d * 0.24, c(COLOR.woodLight), fine);
+      lines([[0, 0, 0, y0 + d * 1.6]], lw(0.09, 1.2), atlas ? ink : COLOR.woodDark);
+      if (detail) {
+        lines([
+          [x0 + w * 0.15, -d * 0.12, x0 + w * 0.15, d * 0.12],
+          [x0 + w * 0.85, -d * 0.12, x0 + w * 0.85, d * 0.12],
+          [-w * 0.18, y0 + d * 1.6, w * 0.18, y0 + d * 1.6],
+        ]);
+        circle(0, y0 + d * 1.6, w * 0.06, atlas ? ink : COLOR.iron, 0);
+      }
       break;
     }
     default:

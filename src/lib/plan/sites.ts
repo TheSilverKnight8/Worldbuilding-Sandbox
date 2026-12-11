@@ -356,3 +356,225 @@ export function battlefield(levels: Level[], F: Rect, rand: () => number) {
     for (let y = C.y0 + 2; y < C.y1 - 2; y += 6) if (Math.abs(y + 2 - cy) > 6) furniture(l, 'stakes', sx, y + 2, side < 0 ? -Math.PI / 2 : Math.PI / 2, 5);
   }
 }
+
+// ---------------------------------------------------------------- water's edges
+
+/** A ragged line from a to b, a point about every 3 m, the inner ones moved up to amp to either side. */
+function bank(a: P, b: P, rand: () => number, amp: number): P[] {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const n = Math.max(1, Math.round(len / 3));
+  const nx = -(b[1] - a[1]) / (len || 1);
+  const ny = (b[0] - a[0]) / (len || 1);
+  const out: P[] = [];
+  let j = 0;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    // A wander rather than a jitter: each point near the last.
+    j = i === 0 || i === n ? 0 : clamp(j + (rand() - 0.5) * amp, -amp, amp);
+    out.push([a[0] + (b[0] - a[0]) * t + nx * j, a[1] + (b[1] - a[1]) * t + ny * j]);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- a bridge
+
+/**
+ * A bridge, laid out running east to west (turned afterward where it runs north to south): its
+ * deck over a river running north to south under its middle, parapets along both sides, a refuge
+ * over each pier's cutwater; a gate tower at each end (one in the middle of a short bridge) with
+ * the road through it, a guardroom and stair beside the passage, and the tower's rooms on the
+ * floors above.
+ */
+export function bridge(levels: Level[], F: Rect, sheet: Rect, rand: () => number) {
+  const g = Math.max(0, levels.findIndex((l) => !l.below));
+  const top = levels.length - 1;
+  const L = wOf(F);
+  const Dw = hOf(F);
+  const t = clamp(Dw * 0.12, 0.6, 1);
+  const tl = clamp(Dw * 0.9, 5, 9);
+  const both = L >= 24;
+  // The towers, along the deck.
+  const towers: [number, number][] = both
+    ? [
+        [F.x0, F.x0 + tl],
+        [F.x1 - tl, F.x1],
+      ]
+    : [[(F.x0 + F.x1) / 2 - tl / 2, (F.x0 + F.x1) / 2 + tl / 2]];
+  // The river under the middle, its banks clear of the towers at the ends.
+  const clearEnd = both ? tl + 2 : 2;
+  const wx0 = F.x0 + Math.max(L * (0.12 + rand() * 0.1), clearEnd);
+  const wx1 = F.x1 - Math.max(L * (0.12 + rand() * 0.1), clearEnd);
+  const riverAt = wx1 - wx0 > 3;
+  const west = bank([wx0, sheet.y0], [wx0, sheet.y1], rand, 1.2);
+  const east = bank([wx1, sheet.y1], [wx1, sheet.y0], rand, 1.2);
+  // The piers: a span of about 8 to 14 m between them.
+  const spans = riverAt ? Math.max(1, Math.round((wx1 - wx0) / (9 + rand() * 4))) : 0;
+  const piers: number[] = [];
+  for (let k = 1; k < spans; k++) piers.push(wx0 + ((wx1 - wx0) * k) / spans);
+  const pw = clamp(Dw * 0.45, 1.6, 3);
+  const deckY0 = F.y0;
+  const deckY1 = F.y1;
+  const cy = (deckY0 + deckY1) / 2;
+  for (let i = g; i <= top; i++) if (riverAt) levels[i].water([...west, ...east]);
+
+  const deck = levels[g];
+  // The deck between the towers (or either side of the one in the middle), with its refuges.
+  const spansOfDeck: [number, number][] = both
+    ? [[towers[0][1], towers[1][0]]]
+    : [
+        [F.x0, towers[0][0]],
+        [towers[0][1], F.x1],
+      ];
+  spansOfDeck.forEach(([a, b], k) => {
+    if (b - a < 0.5) return;
+    deck.room(k === 0 ? 'Deck' : '', rectPts({ x0: a, y0: deckY0, x1: b, y1: deckY1 }));
+    // A parapet along each side, out round the refuges over the piers.
+    for (const side of [-1, 1]) {
+      const y = side < 0 ? deckY0 : deckY1;
+      const line: P[] = [[a, y]];
+      for (const px of piers) {
+        if (px - pw / 2 < a + 0.5 || px + pw / 2 > b - 0.5) continue;
+        line.push([px - pw / 2, y], [px, y + side * pw * 0.8], [px + pw / 2, y]);
+        deck.room('', [
+          [px - pw / 2, y],
+          [px, y + side * pw * 0.8],
+          [px + pw / 2, y],
+        ]);
+      }
+      line.push([b, y]);
+      deck.wall(line, 0.4);
+    }
+  });
+  // The towers.
+  const sd = 2.1;
+  for (const [x0, x1] of towers) {
+    const R: Rect = { x0, y0: deckY0 - sd - t / 2, x1, y1: deckY1 + t / 2 };
+    const inner = inset(R, t / 2);
+    for (let i = g; i <= top; i++) levels[i].wall(rectPts(R), t, true);
+    // On the deck: the gate passage, and the guardroom with the stair beside it.
+    deck.room('Gate passage', rectPts({ x0: inner.x0, y0: deckY0, x1: inner.x1, y1: inner.y1 }));
+    deck.room('Guardroom', rectPts({ x0: inner.x0, y0: inner.y0, x1: inner.x1, y1: deckY0 }));
+    deck.wall(
+      [
+        [inner.x0, deckY0],
+        [inner.x1, deckY0],
+      ],
+      0.4,
+    );
+    deck.door(inner.x1 - 1, deckY0, 0, 0.9);
+    const gw = clamp(Dw - 1.2, 1.6, 4);
+    for (const x of [x0, x1]) {
+      // A portcullis on the face away from the river; an arch toward it (or both ways in the middle).
+      const outward = both ? (x === F.x0 || x === F.x1 ? 'portcullis' : 'arch') : 'portcullis';
+      deck.door(x, (deckY0 + deckY1) / 2, 90, gw, outward);
+    }
+    // The floors above: one room each, windows to the river, the top open to the sky.
+    for (let i = g + 1; i <= top; i++) {
+      const l = levels[i];
+      l.room(i === top ? 'Tower top' : 'Guardroom', rectPts(inner), i === top);
+      for (const x of [x0, x1]) l.window(x, cy, 90, 0.8, 'slit');
+      l.window((x0 + x1) / 2, R.y1, 0, 0.8, 'slit');
+    }
+    // The stair up, in the guardroom's corner by the passage wall.
+    const r = 0.8;
+    const sx = inner.x0 + 0.15 + r;
+    const sy = deckY0 - 0.2 - r - 0.05;
+    for (let i = g; i < top; i++) stair(levels, i, sx, sy, 'spiral', 270, r * 2, r * 2);
+  }
+}
+
+// ---------------------------------------------------------------- a port
+
+/**
+ * A port, laid out with its water to the south (turned afterward to face another way): a quay
+ * along the water, stone-edged, with piers out into the harbour; a row of warehouses behind the
+ * quay, their doors onto it, with lofts above and cellars below; bollards along the quay and the
+ * piers, and cranes.
+ */
+export function port(levels: Level[], F: Rect, sheet: Rect, rand: () => number) {
+  const g = Math.max(0, levels.findIndex((l) => !l.below));
+  const top = levels.length - 1;
+  const W = wOf(F);
+  const D = hOf(F);
+  const quayDepth = clamp(D * 0.14, 3, 10);
+  // The quay's edge: a little past the middle, with room behind it for a row of warehouses at least 4 m deep.
+  const qy = Math.max(F.y0 + D * (0.55 + rand() * 0.07), Math.min(F.y1, F.y0 + 5 + quayDepth));
+  // The harbour: the quay's straight edge across the footprint, the shore ragged beyond it.
+  const harbour: P[] = [
+    [sheet.x0, sheet.y1],
+    ...bank([sheet.x0, qy + (rand() - 0.5) * 3], [F.x0, qy], rand, 1),
+    ...bank([F.x1, qy], [sheet.x1, qy + (rand() - 0.5) * 3], rand, 1),
+    [sheet.x1, sheet.y1],
+  ];
+  for (let i = g; i <= top; i++) levels[i].water(harbour);
+  const q = levels[g];
+  // The quay, edged with stone.
+  q.room('Quay', rectPts({ x0: F.x0, y0: qy - quayDepth, x1: F.x1, y1: qy }));
+  q.wall(
+    [
+      [F.x0, qy],
+      [F.x1, qy],
+    ],
+    0.7,
+  );
+  // Piers out into the harbour.
+  const n = clamp(Math.round(W / 35), 1, 3);
+  const plen = Math.min(18, (sheet.y1 - qy) * 0.75);
+  const pierW = 5;
+  const piers: number[] = [];
+  for (let k = 0; k < n; k++) piers.push(F.x0 + (W * (k + 0.5)) / n + (rand() - 0.5) * Math.min(8, W / n - pierW * 2));
+  for (const px of piers) {
+    if (plen < 4) break;
+    const x0 = px - pierW / 2;
+    const x1 = px + pierW / 2;
+    q.room('Pier', rectPts({ x0, y0: qy, x1, y1: qy + plen }));
+    q.wall(
+      [
+        [x0, qy],
+        [x0, qy + plen],
+        [x1, qy + plen],
+        [x1, qy],
+      ],
+      0.5,
+    );
+    for (let y = qy + 3; y < qy + plen - 0.5; y += 5) for (const x of [x0 + 0.55, x1 - 0.55]) furniture(q, 'bollard', x, y, 0, 0.4);
+    furniture(q, 'bollard', px, qy + plen - 0.55, 0, 0.4);
+  }
+  // Bollards along the quay's edge, clear of the piers; cranes.
+  for (let x = F.x0 + 3; x < F.x1 - 2; x += 6) if (!piers.some((px) => Math.abs(x - px) < pierW / 2 + 0.8)) furniture(q, 'bollard', x, qy - 0.6, 0, 0.4);
+  const cranes = clamp(Math.floor(W / 40), 1, 4);
+  for (let k = 0; k < cranes; k++) {
+    let x = F.x0 + (W * (k + 0.5)) / cranes;
+    // Beside a pier's foot, not on it.
+    if (piers.some((px) => Math.abs(x - px) < pierW)) x += pierW * 1.4;
+    if (x < F.x1 - 3) furniture(q, 'crane', x, qy - 2.2, 0, 3);
+  }
+  // The warehouses, in a row behind the quay, lanes between some of them.
+  const wy1 = qy - quayDepth;
+  const wd = clamp(wy1 - F.y0 - 1, 0, 16);
+  if (wd < 4) return;
+  const wy0 = wy1 - wd;
+  let x = F.x0 + 1;
+  const sheds: Rect[] = [];
+  while (x < F.x1 - 6) {
+    const w = Math.min(10 + rand() * 8, F.x1 - 1 - x);
+    if (w < 6) break;
+    sheds.push({ x0: x, y0: wy0, x1: x + w, y1: wy1 });
+    x += w + (rand() < 0.45 ? 4 : 0);
+  }
+  for (const [k, R] of sheds.entries()) {
+    const cx = (R.x0 + R.x1) / 2;
+    for (let i = 0; i <= top; i++) {
+      const l = levels[i];
+      l.wall(rectPts(R), 0.5, true);
+      l.room(l.below ? 'Cellar' : i === g ? 'Warehouse' : 'Loft', rectPts(R));
+      if (!l.below && i > g) for (const xx of [R.x0 + wOf(R) * 0.3, R.x1 - wOf(R) * 0.3]) l.window(xx, R.y1, 0, 1);
+    }
+    q.door(cx, R.y1, 0, 2.4, 'double');
+    q.window(R.x0 + wOf(R) * 0.2, R.y0, 0, 1);
+    // A hoist door in the loft over the quay (a window); the stair along the back wall.
+    const sl = Math.min(3, wOf(R) * 0.3);
+    const sxx = k % 2 ? R.x1 - 0.25 - 0.3 - sl / 2 : R.x0 + 0.25 + 0.3 + sl / 2;
+    for (let i = 0; i < top; i++) stair(levels, i, sxx, R.y0 + 0.25 + 0.15 + 0.5, 'straight', k % 2 ? 180 : 0, 1, sl);
+  }
+}

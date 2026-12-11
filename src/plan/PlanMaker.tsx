@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { Dices, Maximize } from 'lucide-react';
 import { alertDialog } from '../components/dialogs';
 import { Button, Segmented, Select } from '../components/ui';
-import { KIND_LEVELS, LAID_OUT, generatePlan, levelRange } from '../lib/plan/generate';
+import { KIND_LEVELS, generatePlan, levelRange } from '../lib/plan/generate';
 import { PLAN_LABEL, RUIN_KINDS, kindSize, planPlace } from '../lib/plan/place';
 import type { PlanDrawOptions } from '../lib/plan/render';
 import { newSeed } from '../lib/rng';
@@ -75,7 +75,6 @@ export function PlanMaker({ world, landmark }: { world: WorldDoc; landmark: stri
     setLevelAt(null);
   };
   const kindWord = place.kindText ? place.kindText.toLowerCase() : 'landmark with no Kind';
-  const own = LAID_OUT.has(kind);
   // The levels this kind can have (a mine's floors are its pithead and a loft; a battlefield is one field).
   const range = levelRange(kind);
 
@@ -93,7 +92,6 @@ export function PlanMaker({ world, landmark }: { world: WorldDoc; landmark: stri
               {place.layout === 'ruin' ? 'A ruin' : `A ${kindWord}`}
               {place.layout === 'hall' ? ', laid out as a plain building: a hall with rooms.' : '.'} {place.from ? `Its footprint on the city map: ${planSize(width, depth)}.` : `It is on no city map, so it is laid out at the usual size for a ${PLAN_LABEL[kind].toLowerCase()}: ${planSize(width, depth)}.`}
             </p>
-            {!own && place.layout !== 'hall' && <p className="mt-1 text-xs text-muted">A {PLAN_LABEL[kind].toLowerCase()}’s own layout is not made yet: for now it is laid out as a plain building.</p>}
           </div>
           {place.layout === 'ruin' && (
             <label className="block space-y-1">
