@@ -1,6 +1,9 @@
-import { newId } from '../ids';
 import { seededRandom } from '../rng';
-import type { BuildingPlan, CityPoint, PlanDoorKind, PlanKind, PlanLevel, PlanWindowKind } from '../world/types';
+import { furnish } from './furnish';
+import { ruin } from './ruin';
+import type { BuildingPlan, PlanKind, PlanWindowKind } from '../world/types';
+import { Level, ORDINALS, circlePts, clamp, dedupe, deg, hOf, inset, r2, rectPts, spiralUp, stair, wOf, type P, type Rect } from './parts';
+import { battlefield, mine, monument } from './sites';
 
 // Laying out a building plan (format 16, Caleb): the app's own code. A plan is laid out from its
 // landmark's kind and footprint, level by level (lowest first), with its rooms, walls, doors,
@@ -9,14 +12,6 @@ import type { BuildingPlan, CityPoint, PlanDoorKind, PlanKind, PlanLevel, PlanWi
 // says otherwise (a temple's is at its west end).
 
 export type PlanLayout = Omit<BuildingPlan, 'id' | 'landmark' | 'createdAt'>;
-
-type P = CityPoint;
-interface Rect {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-}
 
 /** Levels a plan can have: floors from the ground up, and levels below ground. */
 export const MAX_FLOORS = 8;
@@ -32,7 +27,6 @@ export const KIND_LEVELS: Record<PlanKind, { floors: number; below: number }> = 
   lighthouse: { floors: 5, below: 0 },
   tomb: { floors: 1, below: 1 },
   hall: { floors: 2, below: 1 },
-  // Laid out as a plain building until they have layouts of their own (part 2).
   mine: { floors: 1, below: 2 },
   bridge: { floors: 1, below: 0 },
   port: { floors: 1, below: 0 },
@@ -40,8 +34,17 @@ export const KIND_LEVELS: Record<PlanKind, { floors: number; below: number }> = 
   monument: { floors: 1, below: 0 },
 };
 
+/** The levels a kind can have, where it is not the usual 1 to 8 floors and 0 to 3 below: a mine's floors are its pithead and the loft over its winding house, a battlefield is one field, a monument's floors are the tiers of its base. */
+export const KIND_RANGE: Partial<Record<PlanKind, { floors: [number, number]; below: [number, number] }>> = {
+  mine: { floors: [1, 2], below: [1, 3] },
+  battlefield: { floors: [1, 1], below: [0, 0] },
+  monument: { floors: [1, 4], below: [0, 1] },
+};
+/** The floors and levels below ground a kind can have. */
+export const levelRange = (kind: PlanKind) => KIND_RANGE[kind] ?? { floors: [1, MAX_FLOORS] as [number, number], below: [0, MAX_BELOW] as [number, number] };
+
 /** The kinds that have a layout of their own so far; the others are laid out as a plain building. */
-export const LAID_OUT: ReadonlySet<PlanKind> = new Set<PlanKind>(['castle', 'fortress', 'temple', 'shrine', 'tower', 'lighthouse', 'tomb', 'hall']);
+export const LAID_OUT: ReadonlySet<PlanKind> = new Set<PlanKind>(['castle', 'fortress', 'temple', 'shrine', 'tower', 'lighthouse', 'tomb', 'hall', 'mine', 'monument', 'battlefield']);
 
 export interface PlanInput {
   kind: PlanKind;
@@ -58,77 +61,27 @@ export interface PlanInput {
 /** The room round the building on its plan, in meters: for the hatching outside its walls, and a crypt reaching past them. */
 export const sheetMargin = (width: number, depth: number) => Math.round(Math.max(4, Math.min(12, Math.max(width, depth) * 0.3)));
 
-// ---------------------------------------------------------------- small helpers
-
-const r2 = (v: number) => Math.round(v * 100) / 100;
-const rp = (p: P): P => [r2(p[0]), r2(p[1])];
-const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-/** A direction in degrees, clockwise from east (y runs south), from 0 to 360. */
-const deg = (rad: number) => r2(((((rad * 180) / Math.PI) % 360) + 360) % 360);
-const rectPts = (r: Rect): P[] => [
-  [r.x0, r.y0],
-  [r.x1, r.y0],
-  [r.x1, r.y1],
-  [r.x0, r.y1],
-];
-const inset = (r: Rect, d: number): Rect => ({ x0: r.x0 + d, y0: r.y0 + d, x1: r.x1 - d, y1: r.y1 - d });
-const wOf = (r: Rect) => r.x1 - r.x0;
-const hOf = (r: Rect) => r.y1 - r.y0;
-/** Points with those next to each other at the same spot taken out. */
-const dedupe = (pts: P[]): P[] => pts.filter((p, i) => i === 0 || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 1e-3);
-const circlePts = (cx: number, cy: number, r: number, n = 32): P[] => Array.from({ length: n }, (_, i) => [cx + Math.cos((i / n) * Math.PI * 2) * r, cy + Math.sin((i / n) * Math.PI * 2) * r] as P);
-const ORDINALS = ['Ground floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor', 'Sixth floor', 'Seventh floor', 'Eighth floor'];
-
-/** One level as it is laid out. */
-class Level {
-  readonly id = newId();
-  readonly level: PlanLevel;
-  constructor(name: string, below: boolean) {
-    this.level = { id: this.id, name, below, walls: [], doors: [], windows: [], stairs: [], rooms: [], furniture: [], rubble: [], texts: [], decorations: [] };
-  }
-  get below() {
-    return this.level.below;
-  }
-  /** A wall along points; closed round when `closed` (its last point is its first again). */
-  wall(points: P[], thickness: number, closed = false) {
-    const pts = points.map(rp);
-    if (closed && pts.length > 2) pts.push(pts[0]);
-    this.level.walls.push({ id: newId(), points: pts, closed, thickness: r2(thickness) });
-  }
-  room(name: string, points: P[], open = false) {
-    this.level.rooms.push({ id: newId(), name, points: points.map(rp), open, fallen: [] });
-  }
-  door(x: number, y: number, angle: number, width: number, kind: PlanDoorKind = 'door') {
-    this.level.doors.push({ id: newId(), x: r2(x), y: r2(y), angle: r2(angle), width: r2(width), kind });
-  }
-  window(x: number, y: number, angle: number, width: number, kind: PlanWindowKind = 'window') {
-    this.level.windows.push({ id: newId(), x: r2(x), y: r2(y), angle: r2(angle), width: r2(width), kind });
-  }
-}
-
-/** Stairs between levels i and j (j = i + 1): each has its own, going up on the lower and coming down on the upper. */
-function stair(levels: Level[], i: number, x: number, y: number, kind: 'straight' | 'spiral', angle: number, width: number, length: number) {
-  const a = levels[i];
-  const b = levels[i + 1];
-  if (!a || !b) return;
-  for (const [l, to] of [
-    [a, b],
-    [b, a],
-  ] as const)
-    l.level.stairs.push({ id: newId(), x: r2(x), y: r2(y), angle: r2(angle), width: r2(width), length: r2(length), kind, to: to.id });
-}
-/** A spiral stair at one spot through levels from..to (inclusive). */
-function spiralUp(levels: Level[], from: number, to: number, x: number, y: number, r: number) {
-  for (let i = Math.max(0, from); i < Math.min(to, levels.length - 1); i++) stair(levels, i, x, y, 'spiral', 270, r * 2, r * 2);
-}
-
-/** The level names, lowest first: below ground (a crypt under a temple, tomb or shrine; a cellar elsewhere), then the floors. */
+/** The level names, lowest first: below ground (a crypt under a temple, tomb or shrine; a mine's levels; a monument's vault; a cellar elsewhere), then the floors. */
 function makeLevels(kind: PlanKind, floors: number, below: number): Level[] {
   const crypt = kind === 'temple' || kind === 'tomb' || kind === 'shrine';
-  const under = crypt ? ['Crypt', 'Lower crypt', 'Deep crypt'] : ['Cellar', 'Lower cellar', 'Deep cellar'];
+  const under =
+    kind === 'mine'
+      ? ['First level', 'Second level', 'Third level']
+      : kind === 'monument'
+        ? ['Vault', 'Lower vault', 'Deep vault']
+        : crypt
+          ? ['Crypt', 'Lower crypt', 'Deep crypt']
+          : ['Cellar', 'Lower cellar', 'Deep cellar'];
   const out: Level[] = [];
   for (let i = below; i >= 1; i--) out.push(new Level(under[i - 1] ?? `Cellar ${i}`, true));
-  for (let i = 0; i < floors; i++) out.push(new Level(kind === 'lighthouse' && i === floors - 1 && floors > 1 ? 'Lantern' : (ORDINALS[i] ?? `Floor ${i + 1}`), false));
+  const floorName = (i: number) => {
+    if (kind === 'lighthouse' && i === floors - 1 && floors > 1) return 'Lantern';
+    if (kind === 'mine') return i === 0 ? 'Pithead' : 'Loft';
+    if (kind === 'battlefield') return 'The field';
+    if (kind === 'monument') return i === 0 ? 'Base' : `${['Second', 'Third', 'Fourth', 'Fifth'][i - 1] ?? 'Upper'} tier`;
+    return ORDINALS[i] ?? `Floor ${i + 1}`;
+  };
+  for (let i = 0; i < floors; i++) out.push(new Level(floorName(i), false));
   return out;
 }
 
@@ -984,12 +937,14 @@ export function generatePlan(input: PlanInput): PlanLayout {
   const rand = seededRandom(input.seed);
   const width = clamp(input.width, 3, 400);
   const depth = clamp(input.depth, 3, 400);
-  const margin = sheetMargin(width, depth);
+  // A mine's tunnels reach out under the ground round its pithead: room for them on a small one.
+  const margin = input.kind === 'mine' ? Math.max(sheetMargin(width, depth), Math.round(18 - Math.min(width, depth) / 2)) : sheetMargin(width, depth);
   const F: Rect = { x0: margin, y0: margin, x1: margin + width, y1: margin + depth };
   const sheet: Rect = { x0: 0, y0: 0, x1: width + margin * 2, y1: depth + margin * 2 };
-  const floors = clamp(Math.round(input.floors), 1, MAX_FLOORS);
-  const below = clamp(Math.round(input.below), 0, MAX_BELOW);
   const kind = LAID_OUT.has(input.kind) ? input.kind : 'hall';
+  const range = levelRange(kind);
+  const floors = clamp(Math.round(input.floors), range.floors[0], range.floors[1]);
+  const below = clamp(Math.round(input.below), range.below[0], range.below[1]);
   const levels = makeLevels(kind, floors, below);
   const m = Math.min(width, depth);
   switch (kind) {
@@ -1005,6 +960,15 @@ export function generatePlan(input: PlanInput): PlanLayout {
       break;
     case 'temple':
       temple(levels, F, sheet, rand);
+      break;
+    case 'mine':
+      mine(levels, F, sheet, rand);
+      break;
+    case 'monument':
+      monument(levels, F, rand);
+      break;
+    case 'battlefield':
+      battlefield(levels, F, rand);
       break;
     case 'castle':
     case 'fortress':
@@ -1024,5 +988,10 @@ export function generatePlan(input: PlanInput): PlanLayout {
         names: { below: ['Cellar', 'Storeroom', 'Wine cellar', 'Larder', 'Well room', 'Store'], ground: ['Hall', 'Kitchen', 'Pantry', 'Workshop', 'Scullery', 'Store'], upper: ['Chamber', 'Bedchamber', 'Study', 'Wardrobe', 'Chamber', 'Store'] },
       });
   }
-  return { seed: input.seed >>> 0, kind: input.kind, ruined: input.ruined, width: r2(sheet.x1), height: r2(sheet.y1), levels: levels.map((l) => l.level) };
+  const out = levels.map((l) => l.level);
+  // Furniture and fittings, by what each room is (part 2), with a random of their own.
+  furnish(out, input.seed);
+  // A Ruin: laid out whole, then made ruined (part 2).
+  if (input.ruined) ruin(out, input.seed);
+  return { seed: input.seed >>> 0, kind: input.kind, ruined: input.ruined, width: r2(sheet.x1), height: r2(sheet.y1), levels: out };
 }
