@@ -1,5 +1,5 @@
 import { pickColor, isHex } from './colors';
-import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type RegionalMap, type River, type Road, type RoadKind, type Decoration, type DecorationKind, type RegionLayer, type RegionOverlay, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
+import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, SETTLEMENT_KINDS, type CityBuilding, type CityDistrict, type CityField, type CityGround, type CityLandmark, type CityMap, type CityPoint, type CityStreet, type CityTree, type CityWall, type CityWater, type SettlementKind, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type RegionalMap, type River, type Road, type RoadKind, type Decoration, type DecorationKind, type RegionLayer, type RegionOverlay, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
 
 // Every world carries a format version, both in this browser's storage and in an
 // exported file. When the shape of a world changes, FORMAT_VERSION goes up and
@@ -25,9 +25,11 @@ import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, type Cliff, type MapText, type
 //  12  Stage 9: region overlays (MapInfo.regions: nations, cultures, factions, a grid each),
 //      and a map color on nations, cultures and factions.
 //  13  Maritime routes: a road may be marked `water` (over the sea and lakes, along rivers).
+//  14  Regional maps (WorldDoc.regionalMaps): sections of the world map, kept as they were.
+//  15  City maps (WorldDoc.cityMaps): a settlement's layout, in meters.
 
 export const FORMAT = 'worldbuilding-sandbox-world';
-export const FORMAT_VERSION = 14;
+export const FORMAT_VERSION = 15;
 
 /** The file extension for exported worlds. They are JSON text. */
 export const FILE_SUFFIX = '.world.json';
@@ -102,6 +104,8 @@ function upgrade(raw: Record<string, unknown>, from: number): Record<string, unk
   // 12 -> 13: roads may be maritime routes (`water`); older ones are all land roads, so nothing changes.
   // 13 -> 14: a world may hold regional maps; older ones have none.
   if (from < 14) o = { ...o, regionalMaps: [] };
+  // 14 -> 15: no city maps yet.
+  if (from < 15) o = { ...o, cityMaps: [] };
   return o;
 }
 
@@ -189,6 +193,164 @@ function readRegionalMaps(v: unknown): RegionalMap[] {
       createdAt: isDate(r.createdAt) ? r.createdAt : now,
       from: { x: isNum(f.x) ? f.x : 0, y: isNum(f.y) ? f.y : 0, width: isPos(f.width) ? f.width : 0, height: isPos(f.height) ? f.height : 0 },
       map,
+    });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- city maps (format 15)
+
+/** The most buildings a city map is read back with: above what the largest city it makes has. */
+export const MAX_CITY_BUILDINGS = 200_000;
+const SETTLEMENT_SET = new Set<string>(SETTLEMENT_KINDS);
+const STREET_KINDS = new Set<string>(['road', 'street', 'lane']);
+
+/** Points that make sense (two numbers each), at most `max`. */
+function readPoints(v: unknown, max = 20000): CityPoint[] {
+  if (!Array.isArray(v)) return [];
+  const out: CityPoint[] = [];
+  for (const p of v.slice(0, max)) if (Array.isArray(p) && isNum(p[0]) && isNum(p[1])) out.push([p[0], p[1]]);
+  return out;
+}
+
+/** The ground of a city map: an empty one when it does not read. */
+function readCityGround(v: unknown): CityGround {
+  const g = rec(v);
+  const e = rec(g.elevation);
+  const cols = Number.isInteger(e.cols) && (e.cols as number) >= 2 && (e.cols as number) <= 1025 ? (e.cols as number) : 0;
+  const rows = Number.isInteger(e.rows) && (e.rows as number) >= 2 && (e.rows as number) <= 1025 ? (e.rows as number) : 0;
+  const values = Array.isArray(e.values) && cols && rows && e.values.length === cols * rows && e.values.every(isNum) ? (e.values as number[]) : null;
+  return {
+    elevation: values ? { cols, rows, values } : { cols: 2, rows: 2, values: [0, 0, 0, 0] },
+    water: (Array.isArray(g.water) ? g.water.slice(0, 1000) : [])
+      .map((w) => rec(w))
+      .filter((w) => (w.kind === 'sea' || w.kind === 'lake') && Array.isArray(w.points))
+      .map((w) => ({ kind: w.kind as 'sea' | 'lake', points: readPoints(w.points) }))
+      .filter((w) => w.points.length >= 3),
+    rivers: (Array.isArray(g.rivers) ? g.rivers.slice(0, 1000) : [])
+      .map((r) => rec(r))
+      .map((r) => ({ points: readPoints(r.points), width: isPos(r.width) ? r.width : 10 }))
+      .filter((r) => r.points.length >= 2),
+    color: isHex(g.color) ? (g.color as string) : '#a9c070',
+  };
+}
+
+/** The bulk of a city map (stored in its blob, `CITY_FIELDS` in the store): what reads of its buildings, ground, streets, squares, walls, fields and trees. */
+export function readCityBulk(r: Record<string, unknown>): Pick<CityMap, 'buildings' | 'ground' | 'streets' | 'squares' | 'walls' | 'fields' | 'trees'> {
+  const streets: CityStreet[] = (Array.isArray(r.streets) ? r.streets.slice(0, 100000) : [])
+    .map((x) => rec(x))
+    .filter((x) => isStr(x.id) && isStr(x.kind) && STREET_KINDS.has(x.kind))
+    .map((x) => ({ id: x.id as string, kind: x.kind as CityStreet['kind'], points: readPoints(x.points), width: isPos(x.width) ? x.width : 4 }))
+    .filter((x) => x.points.length >= 2);
+  const walls: CityWall[] = (Array.isArray(r.walls) ? r.walls.slice(0, 1000) : [])
+    .map((x) => rec(x))
+    .filter((x) => isStr(x.id))
+    .map((x) => ({
+      id: x.id as string,
+      points: readPoints(x.points),
+      closed: x.closed === true,
+      towers: readPoints(x.towers),
+      gates: (Array.isArray(x.gates) ? x.gates.slice(0, 1000) : []).map((q) => rec(q)).filter((q) => isNum(q.x) && isNum(q.y)).map((q) => ({ x: q.x as number, y: q.y as number, angle: isNum(q.angle) ? q.angle : 0 })),
+    }))
+    .filter((x) => x.points.length >= 2);
+  const fields: CityField[] = (Array.isArray(r.fields) ? r.fields.slice(0, 100000) : [])
+    .map((x) => rec(x))
+    .map((x) => {
+      const f: CityField = { points: readPoints(x.points, 1000) };
+      if (isNum(x.furrows)) f.furrows = x.furrows;
+      return f;
+    })
+    .filter((f) => f.points.length >= 3);
+  const trees: CityTree[] = (Array.isArray(r.trees) ? r.trees.slice(0, 200000) : [])
+    .map((x) => rec(x))
+    .filter((x) => isNum(x.x) && isNum(x.y) && isPos(x.r))
+    .map((x) => ({ x: x.x as number, y: x.y as number, r: x.r as number }));
+  const buildings: CityBuilding[] = (Array.isArray(r.buildings) ? r.buildings.slice(0, MAX_CITY_BUILDINGS) : [])
+    .map((x) => rec(x))
+    .map((x) => {
+      const b: CityBuilding = { points: readPoints(x.points, 64) };
+      if (isStr(x.district)) b.district = x.district;
+      if (x.roofless === true) b.roofless = true;
+      if (x.gone === true) b.gone = true;
+      return b;
+    })
+    .filter((b) => b.points.length >= 3);
+  return {
+    streets,
+    squares: (Array.isArray(r.squares) ? r.squares.slice(0, 1000) : []).map((a) => readPoints(a, 1000)).filter((a) => a.length >= 3),
+    walls,
+    fields,
+    trees,
+    buildings,
+    ground: readCityGround(r.ground),
+  };
+}
+
+/** City maps that make sense: an ID, a settlement entry that is there (at most one map each), a size, and what reads of the rest. */
+function readCityMaps(v: unknown, records: Record<string, WorldRecord>): CityMap[] {
+  if (!Array.isArray(v)) return [];
+  const out: CityMap[] = [];
+  const ids = new Set<string>();
+  const settlements = new Set<string>();
+  const now = new Date().toISOString();
+  for (const item of v.slice(0, 10000)) {
+    const r = rec(item);
+    if (!isStr(r.id) || !r.id || ids.has(r.id) || !isStr(r.settlement) || records[r.settlement]?.kind !== 'settlement' || settlements.has(r.settlement)) continue;
+    if (!isPos(r.width) || !isPos(r.height)) continue;
+    ids.add(r.id);
+    settlements.add(r.settlement);
+    const at = rec(r.at);
+    const water: CityWater[] = (Array.isArray(r.water) ? r.water.slice(0, 50) : [])
+      .map((w) => rec(w))
+      .filter((w) => (w.kind === 'sea' || w.kind === 'lake' || w.kind === 'river') && isNum(w.side))
+      .map((w) => {
+        const out: CityWater = { kind: w.kind as CityWater['kind'], side: w.side as number };
+        if (isNum(w.flow)) out.flow = w.flow;
+        if (isPos(w.width)) out.width = w.width;
+        return out;
+      });
+    const districts: CityDistrict[] = (Array.isArray(r.districts) ? r.districts.slice(0, 1000) : [])
+      .map((x) => rec(x))
+      .filter((x) => isStr(x.id))
+      .map((x) => ({
+        id: x.id as string,
+        name: isStr(x.name) ? x.name : '',
+        color: isHex(x.color) ? (x.color as string) : '#8a8a8a',
+        areas: (Array.isArray(x.areas) ? x.areas.slice(0, 1000) : []).map((a) => readPoints(a)).filter((a) => a.length >= 3),
+      }));
+    const landmarks: CityLandmark[] = (Array.isArray(r.landmarks) ? r.landmarks.slice(0, 10000) : [])
+      .map((x) => rec(x))
+      .filter((x) => isStr(x.id) && isStr(x.kind) && isNum(x.x) && isNum(x.y) && isPos(x.size))
+      .map((x) => {
+        const l: CityLandmark = { id: x.id as string, kind: x.kind as string, x: x.x as number, y: x.y as number, size: x.size as number };
+        if (isStr(x.entry) && records[x.entry]?.kind === 'landmark') l.entry = x.entry;
+        return l;
+      });
+    const bulk = readCityBulk(r);
+    out.push({
+      id: r.id,
+      settlement: r.settlement,
+      createdAt: isDate(r.createdAt) ? r.createdAt : now,
+      at: { x: isNum(at.x) ? at.x : 0, y: isNum(at.y) ? at.y : 0 },
+      width: r.width,
+      height: r.height,
+      seed: Number.isInteger(r.seed) ? (r.seed as number) >>> 0 : 0,
+      kind: isStr(r.kind) && SETTLEMENT_SET.has(r.kind) ? (r.kind as SettlementKind) : 'town',
+      population: isNum(r.population) && r.population >= 0 ? r.population : 0,
+      // The settlement icons' own roof color when it has none (DEFAULT_ROOF in map/terrain.ts).
+      roof: isHex(r.roof) ? (r.roof as string) : '#a8553c',
+      water,
+      streets: bulk.streets,
+      squares: bulk.squares,
+      walls: bulk.walls,
+      districts,
+      landmarks,
+      fields: bulk.fields,
+      trees: bulk.trees,
+      texts: readTexts(r.texts),
+      decorations: readDecorations(r.decorations),
+      buildings: bulk.buildings,
+      ground: bulk.ground,
     });
   }
   return out;
@@ -369,6 +531,7 @@ export function readWorld(raw: unknown, version: number): Parsed<WorldDoc> {
       records,
       map: readMap(o.map),
       regionalMaps: readRegionalMaps(o.regionalMaps),
+      cityMaps: readCityMaps(o.cityMaps, records),
     },
   };
 }

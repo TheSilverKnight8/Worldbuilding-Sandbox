@@ -114,9 +114,9 @@ export interface MapInfo {
 }
 
 /**
- * A regional map (format 14, Caleb): a zoomed-in area of the world map, made from it once and then
- * a map of its own (later changes to the world map do not reach it). It has its own polygons and
- * everything on them; entries are the world's, shared by every map.
+ * A regional map (format 14, Caleb): a section of the world map, kept as the world map was when it
+ * was made, and not edited (later changes to the world map do not reach it). Its polygons are the
+ * world map's; entries are the world's, shared by every map.
  */
 export interface RegionalMap {
   id: string;
@@ -126,6 +126,136 @@ export interface RegionalMap {
   /** The box on the world map it was made from, in the world map's units: for reference only. */
   from: { x: number; y: number; width: number; height: number };
   map: MapInfo;
+}
+
+/** A point in a city map's units (meters from its top-left corner). */
+export type CityPoint = [number, number];
+
+/**
+ * A city map (format 15, Caleb): the layout of a settlement, made from its settlement's page and
+ * then a map of its own. It is laid out by the app from the settlement (its kind and population)
+ * and the ground round its place on the world map, taken then and kept as made (later changes to
+ * the world map do not reach it), and is then changed by hand. Its units are meters, from its
+ * top-left corner. A world has at most one for each settlement, and it is deleted with it.
+ */
+export interface CityMap {
+  id: string;
+  /** The settlement entry it belongs to. */
+  settlement: string;
+  /** ISO timestamp. */
+  createdAt: string;
+  /** The settlement's place on the world map when it was made, in the world map's units: for reference only. */
+  at: { x: number; y: number };
+  /** Its size in meters. */
+  width: number;
+  height: number;
+  /** What it was laid out from: the seed, the settlement's kind on the world map, and the population it was sized for. */
+  seed: number;
+  kind: SettlementKind;
+  population: number;
+  /** Its roofs' color on the painterly look: its settlement icon's when it was made. */
+  roof: string;
+  /** The water brought to the town when it was made (Caleb: chosen then). */
+  water: CityWater[];
+  streets: CityStreet[];
+  /** Open squares (the market place): their outlines. */
+  squares: CityPoint[][];
+  walls: CityWall[];
+  districts: CityDistrict[];
+  /** The important buildings, drawn as pictures seen from the south (Caleb); one may be linked to a landmark entry. */
+  landmarks: CityLandmark[];
+  /** The outskirts: fields, and clumps of trees. */
+  fields: CityField[];
+  trees: CityTree[];
+  texts: MapText[];
+  decorations: Decoration[];
+  /** Stored apart from the world's record (a blob of its own, like a regional map's items): the buildings, and the ground. */
+  buildings: CityBuilding[];
+  ground: CityGround;
+}
+
+/** Water brought to a town from the world map: a coast, a lake shore, or a river. */
+export interface CityWater {
+  kind: 'sea' | 'lake' | 'river';
+  /** The compass direction from the town's middle toward it, in degrees (0 north, 90 east). */
+  side: number;
+  /** Rivers: the compass direction it runs toward, in degrees, and its width in meters. */
+  flow?: number;
+  width?: number;
+}
+
+export type CityStreetKind = 'road' | 'street' | 'lane';
+
+/** A street, as the line along its middle. Roads lead out of the town. */
+export interface CityStreet {
+  id: string;
+  kind: CityStreetKind;
+  points: CityPoint[];
+  /** Meters. */
+  width: number;
+}
+
+/** A town wall: the line along its middle, its towers and its gates. */
+export interface CityWall {
+  id: string;
+  points: CityPoint[];
+  /** Whether it goes all the way round. */
+  closed: boolean;
+  towers: CityPoint[];
+  gates: { x: number; y: number; /** The compass direction through it, in degrees. */ angle: number }[];
+}
+
+/** A district (Caleb: named and colored on the city map itself, not an entry): its name, its color, and the ground it covers. */
+export interface CityDistrict {
+  id: string;
+  name: string;
+  /** #rrggbb */
+  color: string;
+  /** Its outlines (more than one where it is in parts). */
+  areas: CityPoint[][];
+}
+
+/** An important building, drawn as a picture seen from the south: its kind, its middle, its width in meters, and the landmark entry it is linked to, if any. */
+export interface CityLandmark {
+  id: string;
+  kind: string;
+  x: number;
+  y: number;
+  size: number;
+  entry?: string;
+}
+
+/** A field: its outline, and the compass direction its furrows run, in degrees (none for meadow). */
+export interface CityField {
+  points: CityPoint[];
+  furrows?: number;
+}
+
+/** A clump of trees: its middle and its radius, in meters. */
+export interface CityTree {
+  x: number;
+  y: number;
+  r: number;
+}
+
+/** A building's plan (its corners), the district it is in, and, in ruins, whether its roof has gone, or the whole building, its foundations left. */
+export interface CityBuilding {
+  points: CityPoint[];
+  district?: string;
+  roofless?: boolean;
+  gone?: boolean;
+}
+
+/** The ground at the city's scale, made from the world map when the city map is made. */
+export interface CityGround {
+  /** The height of the ground above sea level, in meters, on a grid over the map (corner to corner). */
+  elevation: { cols: number; rows: number; values: number[] };
+  /** The sea and lakes: their outlines. */
+  water: { kind: 'sea' | 'lake'; points: CityPoint[] }[];
+  /** Rivers: the line along the middle and the width, in meters. */
+  rivers: { points: CityPoint[]; width: number }[];
+  /** The ground's color on the painterly look: its biome's on the world map when it was made. */
+  color: string;
 }
 
 /** The region overlays (Caleb: each on its own). */
@@ -299,6 +429,8 @@ export interface WorldDoc {
   map: MapInfo | null;
   /** Regional maps (format 14), in the order they were made. */
   regionalMaps: RegionalMap[];
+  /** City maps (format 15), in the order they were made: at most one for each settlement. */
+  cityMaps: CityMap[];
 }
 
 /** What the world list on Home needs, kept apart so Home does not load whole worlds. */

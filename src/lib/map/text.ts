@@ -207,6 +207,30 @@ export function textAt(ctx: CanvasRenderingContext2D, texts: MapText[], x: numbe
   return null;
 }
 
+/**
+ * Text added from a drag along `draft` (map units): straight at its start when the drag is
+ * shorter than `min`, else along the line dragged (smoothed, 25 points kept relative to its
+ * middle, which is the middle of the line).
+ */
+export function textFromDrag(draft: readonly Pt[], min: number): { x: number; y: number; curve?: Pt[] } {
+  let length = 0;
+  for (let i = 1; i < draft.length; i++) length += Math.hypot(draft[i][0] - draft[i - 1][0], draft[i][1] - draft[i - 1][1]);
+  if (length < min) return { x: draft[0][0], y: draft[0][1] };
+  const run = [0];
+  for (let i = 1; i < draft.length; i++) run.push(run[i - 1] + Math.hypot(draft[i][0] - draft[i - 1][0], draft[i][1] - draft[i - 1][1]));
+  const at = (s: number): Pt => {
+    let i = 1;
+    while (i < draft.length - 1 && run[i] < s) i++;
+    const t = (s - run[i - 1]) / (run[i] - run[i - 1] || 1);
+    return [draft[i - 1][0] + (draft[i][0] - draft[i - 1][0]) * t, draft[i - 1][1] + (draft[i][1] - draft[i - 1][1]) * t];
+  };
+  const n = 24;
+  let pts = Array.from({ length: n + 1 }, (_, k) => at((length * k) / n));
+  for (let pass = 0; pass < 3; pass++) pts = pts.map((q, k) => (k === 0 || k === n ? q : [(pts[k - 1][0] + 2 * q[0] + pts[k + 1][0]) / 4, (pts[k - 1][1] + 2 * q[1] + pts[k + 1][1]) / 4]));
+  const [mx, my] = at(length / 2);
+  return { x: mx, y: my, curve: pts.map(([x, y]) => [x - mx, y - my]) };
+}
+
 /** A canvas to measure text with, when none is at hand. */
 let measurer: CanvasRenderingContext2D | null = null;
 export function measureContext() {

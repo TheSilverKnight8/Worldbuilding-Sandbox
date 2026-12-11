@@ -850,6 +850,175 @@ Regional maps were first made again on finer polygons, with the world's mountain
 | Only the map shown loaded (Caleb's pick) | Only the world map and the regional map shown stay loaded: showing another lets go of the one before (`openMap`), and it is read again when shown (0.07 to 0.13 s on that dense world). One not saved yet stays loaded until it is. A map's polygons and grids take about 1.8 MB in memory at 16,000 polygons. |
 | Also fixed | Icons drawn with a stand-in while their drawings were being made could stay blurry until something else drew the map again: a drawing that cancelled the one waiting for the view to settle left that wait marked as pending, and the map then ignored "drawings ready" (`drawSoon` in `src/map/MapCanvas.tsx`). Found on large mountains after switching looks; it could happen on the world map too. |
 
+## City maps, part 1: making and showing (format 15)
+
+Built from Caleb's answers below ("the shape works, go ahead"). Parts still to come: 2, landmarks (pictured, linkable) and ruins drawn ruined; 3, editing by hand; 4, size testing. A settlement of the ruins kind was laid out like a town (drawn ruined since part 2).
+
+| Item | Choice |
+| --- | --- |
+| Format 15 | `WorldDoc.cityMaps`: one city map per settlement, read back only when its settlement is a settlement record (`readCityMaps` in `src/lib/world/format.ts`). Worlds before 15 get none. Beside the agreed shape, three things are stored that were not in it: the roof color (`roof`, taken from the settlement's icon when the map is made, as the world map's painterly settlements), the open squares (`squares`), and the ground's color in the painterly look (`ground.color`, from the biome under the settlement when made). |
+| Stored apart | As regional maps: a city map's buildings and ground are in a blob of their own (`<id>-city`, `itemsBlob` in the record), written only when they change, always in the record's format, put back before the world is read; an exported file has them in the world. One that cannot be read leaves that city map without them, and the world says so when it opens. |
+| Where it is made | On the settlement's page, a **City map** part: "Make a city map", or "Open the city map", or, for one not placed on the world map, "Place it on the world map first". Making it opens the maker in the Map view: a preview, its facts (kind and population), the size, a switch for each coast, lake or river touching the settlement's polygon, **Lay out again**, **Keep this map**, **Cancel** (or Escape). Nothing is kept until **Keep this map**. |
+| Where it is shown | The Map view's list has a **City maps** group under the regional maps; picking one shows it in the map's place (`openCity` in `src/lib/store.ts`), and the map shown last is shown again when the world opens. Over it: a note naming the settlement and when it was laid out, the **Districts** switch (remembered per world, `cityDistrictsShownFor`), an **Elevation** switch (contours), the look (shared with the map) and **Fit**. The readout gives the meters east and south of the top-left corner, land or water, and the height; with the cursor off the map, the size, people and buildings. Zoomed in at most 12 pixels to the meter. No editing yet (part 3). |
+| Size | The town's area from its population, at a density by kind: 150 people a hectare for towns, cities, walled cities, ports and ruins, 40 for villages and farms, 60 for castles. These are working figures, not checked: the study the 150 came from could not be reached from here. Without a population on the page, the usual for its kind: farm 15, village 250, town 2,500, city 12,000, walled city 15,000, castle 600, port 5,000, ruins 2,500. The map's side is 2.6 times the town's radius (at least 300 m), shown in km, and the slider offers half of that to three times it, in 50 m steps. The slider changes how much ground is shown round the town, not the town's size, which stays set by its population. |
+| How it is laid out (the app's own code; Watabou's is not used) | Points spread round the middle, closer near it, eased into even cells (Voronoi); the cells within an uneven ring round the middle are the town, the rest the outskirts. The middle cell is the square; a castle's highest cell is its citadel. Roads leave the town the ways the world map's roads leave the settlement (one to four ways when none do), crossing rivers on bridges. Towns, cities, walled cities, ports and ruins have a street round every block; villages, castles and farms a few lanes from the middle. Blocks are cut into plots, each with a house to the street, yards and trees behind; houses thin out to the edge. A walled city's wall runs round the town on its land side, with a gate where each road leaves and towers every 70 m; a castle's wall runs round its citadel, with a keep and ranges inside. Outside the town: houses along the roads, fields with furrows, meadows, hedgerows and farmsteads, and woods where the biome has plants (deserts left bare). Widths: roads 8 m, streets 5 m, lanes 3 m, walls 3.5 m. |
+| Water | Each coast, lake or river switched on is brought to the town on the side it is on: a coast or lake shore across that side (a port right at the water), a river across the map the way it runs, its width from its width on the world map (40 m where it is drawn at its usual width, kept between 6 and 400 m). A water body is the sea if it reaches the world map's edge, a lake otherwise. |
+| Ground | Heights from the slope of the world map's elevation round the settlement, with gentle rises and dips (more where the ground is hilly), never below sea level, low toward the water. Shown only with the **Elevation** switch, as contour lines, every 1, 2, 5, 10, 20, 50 or 100 m, whichever suits the rise. |
+| Districts | Only for towns of at least 1,000 people (not villages or farms) with room for them: one for every 2,500 people and one more, from 2 to 12. Named by what is in them where it fits (Market, Castle, Harbour, Docks, Lakeside, Riverside, High Town on hilly ground), the rest from a list of quarter names (Old Town, Temple Quarter and the like); each a colored wash with its name, as the world map's regions. No title text is put on the map. |
+| Looks | Atlas: ink on the parchment, buildings hatched on one side when zoomed in, trees as scalloped crowns. Painterly: the ground in the biome's color, roofs in the settlement's color, the water blue. The same zoom limit and the same fonts as the map. |
+| Measured (headless Chrome, here) | Laying out: a town of 2,500 about 40 ms (about 690 buildings), a walled city of 15,000 about 120 ms (about 4,800 buildings), a port of 5,000 about 1,300 buildings, a village 131, a castle 392, a farm 4. The first drawing 70 to 340 ms, later ones a few ms. |
+
+## City maps, part 2: landmarks and ruins
+
+At part 1's checkpoint Caleb liked the look ("I like how that looks for now"), but expected things "a lot bigger": "like the default SimCity view but top down". SimCity's own default zoom could not be found in a source, so the same town was shown to him at four zooms; he picked the third ("about right"): about 330 m across a window 1,600 pixels wide. So a city map, and the maker's preview, now open at 5 screen pixels to the meter (`OPEN_SCALE` in `src/city/CityCanvas.tsx`; a map too small for that opens fitted) on the map's middle, which is the town's; **Fit** shows the whole map, and the closest zoom is still 12 pixels to the meter. In the maker, laying out again keeps the view, and a new size fits the map so the change is seen. District names grow with the map until their spacing is 16 pixels on screen (the largest letters about 24 pixels tall), then stay that size: sized to the whole map, they filled the window close in. His answers for part 2:
+
+| Question | Caleb |
+| --- | --- |
+| Landmarks the app places by itself when it lays out a town (drawn as pictures seen from the south, linkable to landmark entries) | All four offered: temples (one by the market in towns, more in cities, a shrine in villages); castles (the keep inside a castle's walls, a castle on the highest ground of cities and walled cities); a lighthouse at a port's harbour; towers and monuments (a monument in the main square, a tower or two in larger towns). Anything else is placed by hand, once editing comes (part 3). |
+| A landmark linked to an entry of another Kind (a Tower entry linked to a temple) | The picture follows the entry, where that kind has a town picture (Castle, Fortress, Temple, Shrine, Tower, Monument, Lighthouse, Tomb); other kinds keep the picture. The link is made from the city map, to a landmark entry the world has or a new one made there. |
+
+Built from those answers (the builder's choices; format 15 was not yet released, so nothing was raised):
+
+| Item | Choice |
+| --- | --- |
+| Pictures | Drawn in code (`src/lib/city/art.ts`) in the map icons' ink, seen from the south and never turned, the far sides going back up and to the right; each the same every time (seeded by the landmark's ID), drawn in meters straight onto the map, so it is sharp at every zoom. Eight: castle (a keep with battlements and four turrets), fortress (a low walled fort), temple (a nave with a west tower and spire, and a spire over the crossing when large), shrine (a small gabled chapel with a bell-cote), tower, monument (an obelisk on a stepped base), lighthouse (a lit lantern in the painterly look), tomb. Each stands on its footprint (`x`, `y`, `size` in `CityLandmark`), with a soft shadow; the plan buildings and trees under it are taken away when the town is laid out. Pictures further down the page are drawn over those behind them. |
+| Where the app puts them (`generateCity`) | A castle: in a castle's walls; in cities and walled cities on the highest patch of the town not beside the square or the town's edge, with its own ring wall and a **Castle** district. A monument in the middle of the main square (towns, cities, walled cities, ports, ruins). A temple in the largest patch beside the square, toward it (38 to 44 m in cities, 26 to 32 m otherwise); cities have one more for every 6,000 people (2 to 4 in all), spread through the town. A tower in towns of 5,000 people, two from 12,000. A shrine on a village's green. A port's lighthouse on the shore of the town nearest its middle, 7 m in from the water, when the sea or a lake was brought to it. Farms have none. |
+| Linking | Clicking a landmark on a city map picks it (Escape or **Close** lets it go); the readout names the one under the pointer. A panel then links it to a landmark entry the world has, makes a new one (its Kind from the picture: a temple makes a Temple), or takes the link off (`linkLandmark`, `newLandmarkEntry` in `src/lib/store.ts`). The picture is worked out from the linked entry's Kind each time it is drawn (`pictureOf` in `src/lib/city/landmarks.ts`), never stored. A landmark entry's page has an **On city maps** part listing its landmarks ("Temple on the city map of Harrowgate") with **Show it**, which opens that city map with the landmark picked and in view. Deleting the entry takes the link off; the landmark stays. |
+| Ruins | Laid out as a town, then: three buildings in ten gone, their foundations left (low broken lines in the grass), a tree grown on some; of the rest, most roofless (drawn as walls broken at random, the corners lasting longest, sometimes most of a side down, rubble by the gaps, grass and bushes inside), and a few still roofed (greyer roofs in the painterly look). Grass and bushes over the streets and the square, trees in the yards and the streets; the fields all left to meadow, no farmsteads, and twice the woods, nearer the town. Its landmarks are drawn broken off at a ragged line below their roofs, with rubble and bushes. At first a missing building was left off the map (the agreed shape marked only whether a building was roofless) and ruins had no town wall; at the checkpoint Caleb asked for both ("Add both"): `gone` was added to `CityBuilding` (format 15 not yet released), and ruins have a wall as a walled city does, stored as the stretches still standing (14 to 50 m, gaps of 8 to 24 m between), about half the towers fallen, a gate only where its stretch stands, stones fallen at each broken end. |
+| Measured (headless Chrome, here) | Laying out with landmarks: a town of 2,500 about 40 ms, a walled city of 15,000 about 140 ms, ruins of 2,500 about 40 ms. A drawing after the first, landmarks and ruins included, a few ms. |
+
+## City maps, part 3: editing by hand (asked after part 2)
+
+After part 2's checkpoint Caleb asked for both additions to ruins (foundations, a broken wall; see part 2) and then part 3. His answers:
+
+| Question | Caleb |
+| --- | --- |
+| What can be changed on a city map by hand | Buildings and landmarks (add, move, turn and delete houses; place, move, resize and delete landmarks, any of the eight pictures); streets, walls and gates (draw, reshape and delete roads, streets and lanes; walls, their towers and gates); districts (rename and recolor them, and repaint which blocks belong to which with a brush); text and decorations (labels on the city map, and the world map's decorations: compass rose, ships, scale bar). With Undo, as on the world map. Not offered: trees, woods, fields, water. |
+| Adding houses | One at a time: a click drops a house sized and turned to face the nearest street; a drag draws one of any size. |
+| A street moved or deleted by hand | The houses it now runs over make way (are removed); nothing else changes, and nothing placed is laid out again. |
+
+Built from those answers (the builder's choices; nothing was added to the stored shape, so format 15 is unchanged):
+
+| Item | Choice |
+| --- | --- |
+| Modes | A **Mode** dropdown over the city map, as on the world map: **View** (as before: clicking a landmark links it), **Buildings**, **Landmarks**, **Streets**, **Walls**, **Districts**, **Text**, **Decorations** (`src/city/CityView.tsx`; panels in `src/city/CityPanels.tsx`; what the tools work out in `src/lib/city/edit.ts`). Each editing mode has its tools over the map and, beside it, what the next one will be and the settings of what is selected. The map is moved with the hand button or H, by holding Space, or with the middle button; [ and ] size a brush (from 4 m to 120 m across). Erase brushes outline in red what they would take, with no circle, as on the world map. |
+| Undo | One history for each city map, kept while the app is open (not stored): the buttons, Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y. A click, a drag or a brush stroke is one step; a slider dragged or a field typed into within a second is one step. Undoing a landmark's move does not undo a link to an entry made since. |
+| Houses | **Add**: a click drops a house centred on the click, 11 m by 8.5 m in towns, cities, walled cities, ports and ruins, 9.5 m by 7 m in villages, farms and castles (the app's usual sizes), its long side along the nearest street (an outline shows where it will go); a drag draws a rectangle lined up with the nearest street, at least 2.6 m across. **Select**: a click picks a building (its size shown beside the map), a drag moves it (an outline follows the pointer until it is let go), **Turn** turns it round its middle (from −180° to 180°, from where it was when picked), Delete takes it away. **Erase**: a brush. A house added or moved belongs to the district of the block its middle is in. On ruins a house added stands whole, roofed. |
+| Landmarks | **Place**: any of the eight pictures, at a width chosen beside the map (by default the app's own: castle 30 m, fortress 36, temple 30, shrine 8, tower 9, monument 6, lighthouse 10, tomb 8; from 3 m to 120 m), its footprint centred on the click. Houses and trees on its footprint make way, as when the app lays a town out; also when it is moved, made wider or given another picture. **Select**: a drag moves it; beside the map its picture (fixed while a linked entry's Kind decides it), its width, Delete, and the link to an entry as in View. **Erase**: a brush. |
+| Streets | **Draw**: a road (8 m), street (5 m) or lane (3 m), chosen beside the map, clicked point by point; a point within 9 screen pixels of a street's or wall's own point goes onto it, else onto its line, so new streets join the old. It is finished by clicking its last point again, double-clicking or Enter; Backspace takes the last point off, Esc stops. Houses within its width (and 0.4 m) and trees under it make way. Where it crosses water it is drawn as a bridge, as the app's own. **Select**: its points are dragged (it is reshaped, and houses in its new way make way), a double-click on it puts in a point, Alt+click takes one out; its kind changed beside the map (a wider one makes way too); Delete. **Erase**: a brush; each street touched goes whole. |
+| Walls | **Draw** as a street; clicking the first point again closes it round. A new wall gets a gate where a road or street (not a lane) crosses it, a tower at each corner and every 70 m (none within 14 m of a gate), as the app's own outer walls. Houses and trees it runs over make way. **Select** reshapes it as a street, its towers and gates moved onto the nearest point of its new line. **Gate** and **Tower**: a click on a wall puts one there, a click on one takes it out. **Erase**: a brush; a wall goes whole, with its towers and gates. |
+| Districts | Beside the map, the districts with their number of blocks; the one chosen is painted with a brush over the blocks (the block under the brush, and those whose middle it reaches), shown as it goes, one undo step for a stroke; at the stroke's end the buildings' districts follow. Each can be renamed and recolored; a new one starts with no blocks and a color from the same set as the app's; deleting one gives each of its blocks to the district nearest it (the last one cannot be deleted). The districts are always shown in this mode. Maps without districts (villages, farms, towns under 1,000 people) have no blocks to paint. |
+| Text | As the world map's Text mode (the same kinds and fonts; a click adds straight text, a drag along a line adds text that follows it), sized on every city map by a spacing of 12 m (`CITY_TEXT_SPACING`): a City label's letters about 11 m tall at 100%, a house's length. |
+| Decorations | The world map's three, their sizes in meters: by default a compass rose 144 m across, a ship 42 m, a scale bar 22% of the map's width (as on the world map). A scale bar under a kilometer reads in meters and feet. Drawn over the buildings and landmarks, under the text. |
+| Speed | Each building's drawing is now kept by building (`buildingDrawing` in `src/lib/city/render.ts`), seeded by where it stands rather than its place in the list, so taking one house away changes no other's shading or ruin. Measured (headless Chrome, here): on a walled city of 15,000 people (4,460 buildings), adding a house shows in about 60 ms; working out all the buildings again took 223 ms before this, 14 ms after. |
+
+## City maps, part 4: size testing
+
+How large a city map, and how many of them, a world can hold (Caleb: no limit if possible, the largest workable size found by testing). Measured here in headless Chrome, which draws in software (a Chrome drawing on a graphics card is probably quicker at filling shapes, not at making them), as on a window of 1,600 by 950 pixels at 2 device pixels a pixel (a Mac's screen; part 3's "about 60 ms" for an edit was measured at 1). Towns were laid out as the maker does, from a made-up place (a river, three roads, a forest biome unless said).
+
+**One city map, by population** (the maker's first size):
+
+| People | Kind | Side | Buildings | Trees | Laid out | First drawing | Whole map drawn again | Drawn at the opening zoom | A house added, shown | Record / blob |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2,500 | town | 600 m | 712 | 237 | 36 ms | 0.16 s | 55 ms | 103 ms | 105 ms | 21 KB / 74 KB |
+| 15,000 | walled city | 1.45 km | 4,921 | 1,764 | 89 ms | 0.45 s | 0.22 s | 142 ms | 156 ms | 128 KB / 478 KB |
+| 40,000 | city | 2.4 km | 13,460 | 8,700 | 0.16 s | 2.1 s | 0.70 s | 245 ms | 279 ms | 462 KB / 1.35 MB |
+| 100,000 | city | 3.8 km | 34,190 | 15,738 | 0.34 s | 5.4 s | 1.3 s | 407 ms | 508 ms | 1.0 MB / 3.5 MB |
+| 250,000 | city | 6 km | 86,796 | 33,142 | 0.64 s | 20 s | 2.8 s | 832 ms | 1.1 s | 2.4 MB / 8.9 MB |
+| 12,000, the size slider at twice the first size | city | 2.6 km | 3,795 | 34,314 | 92 ms | 19 s | 1.4 s | 363 ms | 344 ms | 1.15 MB / 392 KB |
+| 40,000, the size slider at its largest (3 times) | city | 7.2 km | 13,494 | 198,956 | 0.27 s | 627 s | 6.5 s | 1.5 s | 1.5 s | 6.8 MB / 1.4 MB |
+
+Laying out stays quick at every size; the drawing is what limits it. **The first drawing grows with the square of the trees**: nearly all of it is spent making the trees' crowns into one shape, and in Chrome closing each crown's outline in a shape that already holds many others costs more the bigger the shape is (20,000 crowns: 5.8 s closed one by one, 6 ms not closed; 80,000: 98 s in one shape, 0.3 s in shapes of 250). The fields' outlines are made the same way. Woods grow with the ground round the town, so the maker's size slider brings many trees: in a forest biome, a town of 2,500 has 446 trees at the first size and 22,510 at the largest; a city of 12,000 has 2,268, then 27,070 at twice the size and 64,660 at the largest (in grassland a third to a half as many). The maker draws its preview after each **Lay out again** and each size, so it stops for as long. **Panning and zooming**: a city map is drawn again whole for each frame of a pan or a zoom (not, as the world map, moved and scaled until it stops), so the times in the "drawn at the opening zoom" column are a frame's: about 7 frames a second on a walled city of 15,000 here, 2 on a city of 100,000.
+
+**Many city maps in one world** (kept through the store as the maker keeps them; the world map a generated one). A save after a change writes the world's record, which holds each city map's streets, squares, walls, districts, fields and trees (the buildings and ground are in its blob, written only when they change); every city map is read into memory when the world opens.
+
+| City maps | Buildings in all | A save after a change | A save after a city map edit | Record | City blobs | Opening (the data) | Memory (JavaScript) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| none | | | | | | | 11 MB |
+| 25 of mixed sizes (each 20: 10 villages, 5 towns, a port, 3 cities, a walled city) | 24,081 | 33 ms | 36 ms | 0.83 MB | 2.4 MB | 72 ms | 24 MB |
+| 50 mixed | 47,538 | 52 ms | 51 ms | 1.6 MB | 4.7 MB | 113 ms | 35 MB |
+| 100 mixed | 115,999 | 150 ms | 146 ms | 3.9 MB | 11.5 MB | 267 ms | 66 MB |
+| 200 mixed | 232,671 | 201 ms | 209 ms | 7.4 MB | 23 MB | 584 ms | 115 MB |
+| 10 cities of 40,000 | 136,855 | 195 ms | 194 ms | 4.1 MB | 13.7 MB | 286 ms | 71 MB |
+| 25 cities of 40,000 | 342,819 | 332 ms | 340 ms | 10.2 MB | 34.4 MB | 725 ms | 162 MB |
+| 50 cities of 40,000 | 685,591 | 550 ms | 576 ms | 20.4 MB | 68.7 MB | 1.4 s | 390 MB |
+
+With 200 mixed: the world opened from its address to the map shown (the last made, a walled city) in 1.1 s; another city map (12,000 people) shown in 0.32 s; exported in 1.1 s (a 32 MB file), imported in 1.3 s. With 50 cities of 40,000: opened to the map shown in 2.8 s, another shown in 1.0 s, exported in 3.1 s (91 MB), imported in 4.0 s. Memory counts JavaScript only, not the drawings.
+
+Caleb's answer, after these measurements:
+
+| Question | Caleb |
+| --- | --- |
+| What to change | All four offered: trees made quickly, panning and zooming as on the world map, the streets, squares, walls, fields and trees stored apart, and only the map shown kept in memory. |
+
+| Item | Choice |
+| --- | --- |
+| Trees and fields made quickly (`src/lib/city/render.ts`) | Each closed outline (trees' crowns, grass and bushes, fields, and the other closed lines; buildings already had a shape each) is made in a small path of its own and added to its layer, so closing it costs the same however much the layer already holds. The drawing is the same, pixel for pixel. |
+| Panning and zooming (`src/city/CityCanvas.tsx`) | As on the world map: while the view moves, the last drawing is moved and scaled to match it, with a picture of the whole map behind it, and the map is drawn again once the view stops (110 ms after a pan, 260 ms after a zoom); the canvas stops being moved in the same moment it is drawn again, so no frame shows it moved twice. The picture (at most 4,096 device pixels a side) is drawn in idle time when what it shows has changed (0.4 s after, 2 s after an edit), or copied from the screen when the whole map has just been drawn at its scale. |
+| Drawing close in (`Tiled` in `src/lib/city/render.ts`) | Chrome strokes the whole of a shape, even what is off the screen, so a close drawing of a big city spent most of its time on what was not seen. Buildings, trees, fields and the ruins' growth are split into square tiles (a sixteenth of the map's side, at least 150 m) by where each piece reaches, and only the tiles reaching the window are drawn. A few edge pixels can differ by a shade from the whole map drawn: Chrome picks how it smooths a shape's edges by how many points the shape has. |
+| Stored apart (`CITY_FIELDS` in `src/lib/store.ts`) | A city map's streets, squares, walls, fields and trees go in its blob with its buildings and ground, written only when one of them changes. The record keeps the landmarks (they link to entries: deleting an entry takes the links off without reading any blob), the districts (about 37 KB at 40,000 people), the text and the decorations. Format 15 was not released, so it is not raised; a blob written before this (buildings and ground only) is read with the rest from the record and written whole at the next save. |
+| Only the map shown in memory (`loadCity`, `unloadHidden`, `cityLoaded` in `src/lib/store.ts`) | When a world opens, only the city map shown last is read whole; the others keep what is in the record (landmarks, districts, text, decorations) with the rest empty. Showing one reads its blob ("Opening the city map…" meanwhile). One shown before is let go of when another map is shown, once its changes are saved. One not in memory is never saved (its blob stays as it is) and is not changed by hand. A world in an older format and an exported file are read whole. The undo history of a city map edited is kept while the app is open, as before, so what it holds stays in memory too. Which map a world shows when it opens is kept by the world's ID, so an exported world imported back into the same browser opens on the map shown last. |
+
+**Measured again** after the four, with the same scripts on the same machine (before → after):
+
+| People | First drawing | Drawn at the opening zoom | A house added, shown | Whole map drawn again |
+| --- | --- | --- | --- | --- |
+| 2,500 | 0.16 → 0.15 s | 103 → 90 ms | 105 → 88 ms | 55 → 49 ms |
+| 15,000 | 0.45 → 0.37 s | 142 → 105 ms | 156 → 131 ms | 0.22 → 0.22 s |
+| 40,000 | 2.1 → 0.95 s | 245 → 109 ms | 279 → 152 ms | 0.70 → 0.68 s |
+| 100,000 | 5.4 → 1.8 s | 407 → 125 ms | 508 → 227 ms | 1.3 → 1.3 s |
+| 250,000 | 20 → 3.7 s | 832 → 126 ms | 1.1 s → 461 ms | 2.8 → 2.7 s |
+| 12,000, twice the first size | 19 → 1.6 s | 363 → 110 ms | 344 → 121 ms | 1.4 → 1.4 s |
+| 40,000, the largest size | 627 → 6.8 s | 1.5 s → 131 ms | 1.5 s → 197 ms | 6.5 → 5.8 s |
+
+While the view moves, nothing is drawn now (the last drawing is moved and scaled), so a pan or a zoom no longer slows with the map's size (not timed frame by frame here); the drawing at the end is the "opening zoom" column when close in. The whole map drawn again has not changed: when all of a big city map is in view, drawing it once the view stops takes as long as before, and the page does not answer meanwhile (1.3 s at 100,000 people, 2.7 s at 250,000, 5.8 s for 40,000 on the largest ground). The picture behind the drawing is drawn as long, in idle time, after a change to what it shows.
+
+| | 200 mixed | 50 cities of 40,000 |
+| --- | --- | --- |
+| A save after a change | 201 → 28 ms | 550 → 63 ms |
+| A save after a city map edit | 209 → 98 ms | 576 → 214 ms (307 ms in a second run) |
+| Record | 7.4 → 0.78 MB | 20.4 → 1.9 MB |
+| City blobs (all stored the same: what left the record) | 23 → 29.6 MB | 68.7 → 87.2 MB |
+| Opening (the data) | 584 → 33 ms | 1.4 s → 62 ms |
+| Memory (JavaScript) | 115 → 21 MB | 390 → 29 MB |
+| Opened from its address to the map shown | 1.1 → 0.58 s | 2.8 → 0.64 s |
+| Another city map shown (now read from storage first, timed until drawn) | 0.32 → 0.27 s (12,000 people) | 1.0 → 0.37 s |
+| Exported / imported | 1.1 / 1.3 s → 1.2 / 1.3 s (32 MB) | 3.1 / 4.0 s → 3.4 / 3.9 s (91 MB) |
+
+## District names kept apart (after part 3)
+
+At part 3's checkpoint two pairs of district names ran into each other on a generated city ("Scholars' Quarter" and "Old Town", "Castle" and "Merchants' Quarter"). Looked into before asking Caleb: each name went where its district had the most room (the spot farthest from its border), at a size from its district's area, and was never checked against the other names; long names are often wider than their district. Part 3 had not caused it: the same 56 generated towns (2,500 to 40,000 people, some on a coast or a river), laid out with the code from before part 3 and with part 3's, gave the same names in the same places, five towns with a pair of names over each other or touching (measured as boxes: the letters' height and width, with a little room), all cities of 25,000 people or more. Caleb's answer:
+
+| Question | Caleb |
+| --- | --- |
+| How district names are kept apart | Moved apart: each name goes to the roomiest spot of its own district that is clear of the other names, at its usual size; only where no spot is clear is it drawn smaller until it fits. A name can still reach past its district's edge. |
+
+| Item | Choice |
+| --- | --- |
+| How (`districtNames` in `src/lib/city/render.ts`) | The districts with the least ground are placed first (they have the fewest spots). Each name's spots are on a grid over its ground (23 by 23), the roomiest first; it takes the first whose box, with a third of a letter's height round it, is clear of the names already placed. Failing that, it is tried at 90%, 80%, … down to half its size; failing that too, it goes at half size where it covers the least. Names are measured at the largest they are drawn (the whole map in view); closer in they are smaller round the same middles, so they stay apart at every zoom. They are measured once the map's fonts have come (worked out again then). |
+| Measured (headless Chrome, here) | On the same 56 towns: no names over each other (5 pairs before), 9 of 376 names moved, none drawn smaller. Placing the names takes 8 ms on a city of 12,000 people, 13 ms at 25,000, 18 ms at 40,000; it is done again only when the districts change (each dab of the district brush). |
+| Also fixed | A district added by hand (part 3) has no blocks until it is painted; its name was drawn at the map's top-left corner until then. It now has no name until it has blocks. |
+
+## City maps (asked after the regional maps)
+
+Caleb kept regional maps as they are, and moved on to city maps, next in the build order. His answers (they replace the earlier city map answers where they differ):
+
+| Question | Caleb |
+| --- | --- |
+| Regional maps' open choices | Kept as they are: no Export on a regional map, the 2-pixel frame, the name "regional map". |
+| How a city map is made | Generated, then edited by hand: made from its settlement's page, the app lays out its streets, walls and buildings from the settlement (its kind and population) and the ground around it, with a preview to generate again before keeping; after that it is changed by hand. Nothing changes by itself. |
+| What it shows | Streets and buildings; walls and gates; districts; the outskirts (fields, farms, the roads leading out). |
+| How buildings are drawn | From above, as a plan; the important buildings (castle, temple and the like) as pictures seen from the south. |
+| Its ground | Taken from the world map round the settlement when it is made, and kept as made: later changes to the world map do not reach it (as regional maps). This replaces "the regional map when the settlement is placed on one". |
+| Its size | Worked out from the settlement's population (from its kind, when no population is given), shown in km before it is made, and changeable there. |
+| Landmark buildings | Can be linked to landmark entries, so they show on the entry's page; the building plans (later) open from them. Unlinked ones are just buildings. |
+| Districts | Named and colored on the city map itself, not entries. |
+| Style | Watabou's Medieval Fantasy City Generator, "but a much closer perspective and in the same medieval drawn style as our maps": zoomed in closer (bigger buildings, with more detail, the town filling more of the map), still seen from above; ink on parchment in the atlas look, color in the painterly look. A style and technique reference only, as the Nortantis art packs and FEGBA: looked at on its itch.io page, never copied, traced or kept in the repository; its source code is under GPL-3.0, so none of it is used. |
+| Water | Chosen when it is made. On the default world (4,000 by 3,000 km) a polygon is about 27 km across, with the settlement in its middle and coasts and rivers along its edges, about 13 km away, while a town and its fields cover a few km: at true distances most towns would have no water. So each coast, lake or river touching the settlement's polygon is listed with a switch: brought to the town (on the side it is on, and running the way it runs) or left out. |
+| A settlement not placed on the world map | Placed first (its page says so): the ground comes from its place. |
+| Deleting a settlement with a city map | The city map is deleted with it, and the warning says so. Landmark entries linked on it stay; only their links to it go. |
+| Ruins | A settlement of the ruins kind is laid out like any town, then drawn ruined: broken walls, roofless or missing buildings, overgrown streets. |
+
 ## Regional maps, city maps and building plans (asked after the zooming fixes; not built yet)
 
 Caleb's next ideas: two more sizes of map besides the world map, a regional map (a zoomed-in area of the world map, in more detail) and a city map (the layout of a city), and, within that, the layout of a single building. For later; asked now so the plan can be settled first. A world holds one map today (`map` in `src/lib/world/types.ts`), so these need a change to the agreed data shape and the save format, asked before it is made.

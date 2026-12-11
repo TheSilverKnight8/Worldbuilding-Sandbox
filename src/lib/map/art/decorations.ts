@@ -250,19 +250,25 @@ export function roundDistance(d: number): { value: number; parts: number } {
 }
 
 const KM_PER_MILE = 1.609344;
+const FEET_PER_KM = 3280.8399;
 
 /**
- * A scale bar with true distances (Caleb: kilometers and miles; design A of the samples, two
+ * A scale bar with true distances (Caleb: kilometers and miles, meters and feet under a kilometer, as on a city map; design A of the samples, two
  * rows of blocks): kilometers in the top row, miles in the row under it, each a round number no
  * longer than `length` map units would be, measured with `kmPerUnit`. Drawn from (x, y), the top
  * row's left end, in map units; `h` is a row's height.
  */
 export function scaleBar(ctx: CanvasRenderingContext2D, x: number, y: number, length: number, h: number, kmPerUnit: number, c: DecoColors, painterly: boolean) {
   const r = rng(31337);
-  const km = roundDistance(length * kmPerUnit);
-  const mi = roundDistance((length * kmPerUnit) / KM_PER_MILE);
-  const kmLen = km.value / kmPerUnit;
-  const miLen = (mi.value * KM_PER_MILE) / kmPerUnit;
+  // Under a kilometer (a city map): meters, and feet under it.
+  const small = length * kmPerUnit < 1;
+  // Kilometers in one of the upper unit (km or m) and of the lower (mile or foot).
+  const upper = small ? 0.001 : 1;
+  const lower = small ? 1 / FEET_PER_KM : KM_PER_MILE;
+  const km = roundDistance((length * kmPerUnit) / upper);
+  const mi = roundDistance((length * kmPerUnit) / lower);
+  const kmLen = (km.value * upper) / kmPerUnit;
+  const miLen = (mi.value * lower) / kmPerUnit;
   const w = h * 0.12;
   const px = h * 1.5;
   ctx.lineJoin = 'round';
@@ -291,7 +297,7 @@ export function scaleBar(ctx: CanvasRenderingContext2D, x: number, y: number, le
   rows(y, kmLen, km, false);
   rows(y + h, miLen, mi, true);
   for (let k = 0; k <= km.parts; k++) label(num((km.value * k) / km.parts), x + (kmLen * k) / km.parts, y - h * 0.4, 'bottom');
-  unit('km', x + kmLen, y - h * 0.4, 'bottom', num(km.value));
+  unit(small ? 'm' : 'km', x + kmLen, y - h * 0.4, 'bottom', num(km.value));
   for (let k = 0; k <= mi.parts; k++) label(num((mi.value * k) / mi.parts), x + (miLen * k) / mi.parts, y + h * 2.4, 'top');
-  unit('miles', x + miLen, y + h * 2.4, 'top', num(mi.value));
+  unit(small ? 'feet' : 'miles', x + miLen, y + h * 2.4, 'top', num(mi.value));
 }
