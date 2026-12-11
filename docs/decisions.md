@@ -999,6 +999,27 @@ At part 3's checkpoint two pairs of district names ran into each other on a gene
 | Measured (headless Chrome, here) | On the same 56 towns: no names over each other (5 pairs before), 9 of 376 names moved, none drawn smaller. Placing the names takes 8 ms on a city of 12,000 people, 13 ms at 25,000, 18 ms at 40,000; it is done again only when the districts change (each dab of the district brush). |
 | Also fixed | A district added by hand (part 3) has no blocks until it is painted; its name was drawn at the map's top-left corner until then. It now has no name until it has blocks. |
 
+## Building plans (asked after the city maps)
+
+Next in the build order (regional maps, city maps, building plans). Already settled (see "Regional maps, city maps and building plans"): a building plan belongs to a landmark entry; its levels are floors, or common elevation planes, one shown at a time; it opens from its landmark. Caleb's answers now:
+
+| Question | Caleb |
+| --- | --- |
+| How a plan is made | Laid out by the app, then by hand, as city maps: the app lays out rooms, walls, doors and stairs from the landmark's kind (and its place on a city map, if it has one), with a preview to lay out again before keeping; after that it changes only by hand. |
+| What it shows | Walls, doors, windows and the stairs between levels; room names; furniture and fittings (beds, tables, altars, hearths and the like, drawn from above); text and decorations (a compass rose, a scale bar), as on the maps. |
+| Which landmarks | Any landmark entry, made from its page. One linked to a landmark on a city map opens from there too. (A city map's landmark is stored as its middle and its width, drawn as a picture, so the plan can follow its width, not an outline.) |
+| Look | Follows the look switch, as the maps and entry pages: ink on parchment in the atlas look, color in the painterly look. |
+| How many levels | Worked out from the landmark's kind (a shrine one, a castle several with a cellar), shown in the maker and changeable there, as a city map's size. Levels can be added or deleted by hand later. |
+| Style reference | An old-school dungeon map: the hand-drawn tabletop style, walls hatched outside, a square grid on the floors. A style reference only, looked at, never copied. |
+| Grid | Squares of 1.5 m (5 feet, as tabletop maps use), shown by a switch, off at first. |
+| Ruins | A landmark of the Ruin kind is laid out as a whole building, then made ruined (fallen walls, rubble, missing floors), as a ruined town is; then changed by hand. |
+| What a Ruin is laid out as first | Picked in the maker from the building kinds (castle, fortress, temple, shrine, tower, lighthouse, tomb), one at random at first. |
+| Kinds that are not one building | Their own layouts: a bridge as its deck with towers, a port as quays and warehouses, a battlefield as camps, a monument as its base; a wonder, and kinds typed in that the app does not know, as a plain building (a hall with rooms). Castle, Fortress, Temple, Shrine, Tower, Lighthouse and Tomb are laid out as buildings, a Mine as tunnels on its levels. |
+| Where a plan is shown | In the Map view, in the map's place, as a city map is, with its own tools, zoom and the look switch; listed in the map list; opened from the landmark's page and from the landmark on a city map. |
+| Deleting the landmark entry | Deletes its plan, and the warning says so, as a settlement's city map. |
+
+The stored shape (format 16), shown to Caleb and agreed: `WorldDoc.buildingPlans`, a list beside the city maps. Each plan: its landmark entry (one plan per entry); when it was made and what it was laid out from (a seed, the kind, ruined or not); its size in meters, taken when it is made and kept as made (from the landmark's width on a city map when the entry is linked to one, the first it is linked to; otherwise from the kind); its levels, lowest first, each with a name and its parts: walls (lines with a thickness; in ruins, the stretches still standing), doors and windows (where, which way, how wide, a kind), stairs (where, which way, how wide and long, straight or spiral, the level they lead to), rooms (a name and an outline; in ruins, where the floor has fallen), furniture and fittings (a kind, where, which way, a size), rubble (ruins), text and decorations. The levels' parts are stored in a blob of the plan's own (`<id>-plan`), written only when they change, and only the plan shown is kept in memory, as city maps. Units are meters from the top-left corner, north up.
+
 ## City maps (asked after the regional maps)
 
 Caleb kept regional maps as they are, and moved on to city maps, next in the build order. His answers (they replace the earlier city map answers where they differ):
