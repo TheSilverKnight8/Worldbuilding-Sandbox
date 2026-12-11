@@ -1,5 +1,6 @@
 import { newId } from '../ids';
 import { seededRandom } from '../rng';
+import { furnish } from './furnish';
 import type { BuildingPlan, CityPoint, PlanDoorKind, PlanKind, PlanLevel, PlanWindowKind } from '../world/types';
 
 // Laying out a building plan (format 16, Caleb): the app's own code. A plan is laid out from its
@@ -1024,5 +1025,8 @@ export function generatePlan(input: PlanInput): PlanLayout {
         names: { below: ['Cellar', 'Storeroom', 'Wine cellar', 'Larder', 'Well room', 'Store'], ground: ['Hall', 'Kitchen', 'Pantry', 'Workshop', 'Scullery', 'Store'], upper: ['Chamber', 'Bedchamber', 'Study', 'Wardrobe', 'Chamber', 'Store'] },
       });
   }
-  return { seed: input.seed >>> 0, kind: input.kind, ruined: input.ruined, width: r2(sheet.x1), height: r2(sheet.y1), levels: levels.map((l) => l.level) };
+  const out = levels.map((l) => l.level);
+  // Furniture and fittings, by what each room is (part 2), with a random of their own.
+  furnish(out, input.seed);
+  return { seed: input.seed >>> 0, kind: input.kind, ruined: input.ruined, width: r2(sheet.x1), height: r2(sheet.y1), levels: out };
 }

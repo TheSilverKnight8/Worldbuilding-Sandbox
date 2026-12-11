@@ -5,6 +5,7 @@ import { drawDecorations } from '../map/decorations';
 import { seededRandom } from '../rng';
 import { centroid, inside, segDist, type P } from '../city/geometry';
 import type { BuildingPlan, PlanLevel, PlanRoom } from '../world/types';
+import { depthOf, drawFurniture } from './furniture';
 
 // Drawing a building plan (format 16), one level at a time, in the world's look (Caleb: following
 // the look switch). The style is the old-school dungeon map (his pick): thick walls, hatching round
@@ -333,10 +334,20 @@ function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
       [lx - half, ly - h * 0.6, lx + half, ly + h * 0.6],
     ] as [number, number, number, number][];
   });
-  /** Whether a name's box (middle x, y; half its width and height) is clear of the walls and stairs. */
-  const clear = (x: number, y: number, hw: number, hh: number) => {
+  // The furniture's boxes: a name keeps off them where it can.
+  const furnitureBoxes = level.furniture.map((f) => {
+    const q = (f.angle * Math.PI) / 180;
+    const hw = f.size / 2;
+    const hd = depthOf(f.kind, f.size) / 2;
+    const ex = Math.abs(hw * Math.cos(q)) + Math.abs(hd * Math.sin(q));
+    const ey = Math.abs(hw * Math.sin(q)) + Math.abs(hd * Math.cos(q));
+    return [f.x - ex, f.y - ey, f.x + ex, f.y + ey] as [number, number, number, number];
+  });
+  /** Whether a name's box (middle x, y; half its width and height) is clear of the walls and stairs (and the furniture). */
+  const clear = (x: number, y: number, hw: number, hh: number, furniture: boolean) => {
     for (const sg of segs) if (boxSegDist(x - hw, y - hh, x + hw, y + hh, sg.ax, sg.ay, sg.bx, sg.by) < sg.t / 2 + 0.08) return false;
     for (const [bx0, by0, bx1, by1] of stairBoxes) if (x + hw > bx0 && x - hw < bx1 && y + hh > by0 && y - hh < by1) return false;
+    if (furniture) for (const [bx0, by0, bx1, by1] of furnitureBoxes) if (x + hw > bx0 && x - hw < bx1 && y + hh > by0 && y - hh < by1) return false;
     return true;
   };
   for (const r of level.rooms) {
@@ -350,15 +361,18 @@ function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
     const per = m.measureText(r.name).width / 100;
     const [cx, cy] = centroid(r.points);
     let placed: Prepared['names'][number] | null = null;
-    for (let h = Math.min(1.3, (ry1 - ry0) * 0.16); h >= 0.22 && !placed; h *= 0.88)
-      for (const dy of [0, 1.3, -1.3, 2.6, -2.6]) {
-        const y = cy + dy * h;
-        if (!inside(r.points, cx, y)) continue;
-        if (clear(cx, y, (per * h) / 2 + h * 0.15, h * 0.62)) {
-          placed = { x: cx, y, h, text: r.name };
-          break;
+    // Clear of the furniture first, at no less than half the largest size; then over it if it must.
+    const top = Math.min(1.3, (ry1 - ry0) * 0.16);
+    for (const furniture of [true, false])
+      for (let h = top; h >= (furniture ? Math.max(0.22, top * 0.5) : 0.22) && !placed; h *= 0.88)
+        for (const dy of [0, 1.3, -1.3, 2.6, -2.6, 3.9, -3.9]) {
+          const y = cy + dy * h;
+          if (!inside(r.points, cx, y)) continue;
+          if (clear(cx, y, (per * h) / 2 + h * 0.15, h * 0.62, furniture)) {
+            placed = { x: cx, y, h, text: r.name };
+            break;
+          }
         }
-      }
     if (placed) names.push(placed);
   }
   const p: Prepared = {
@@ -521,6 +535,9 @@ export function drawPlan(ctx: CanvasRenderingContext2D, plan: BuildingPlan, leve
     ctx.stroke(g);
     ctx.restore();
   }
+
+  // Furniture and fittings, on the floors.
+  drawFurniture(ctx, level.furniture, { atlas, ink, paper, lw, s });
 
   // Stairs.
   for (const st of pr.stairs) drawStair(ctx, st, atlas, ink, paper, lw);
