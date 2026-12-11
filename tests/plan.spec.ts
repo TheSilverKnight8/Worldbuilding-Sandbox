@@ -66,7 +66,7 @@ test('worlds from before format 16 get no building plans; stored plans are read 
         ? kept.data.buildingPlans.map((p) => ({
             id: p.id,
             kind: p.kind,
-            levels: p.levels.map((l) => ({ id: l.id, below: l.below, walls: l.walls.length, doors: l.doors.map((d) => d.kind), stairs: l.stairs.map((s) => s.to), rooms: l.rooms.map((r) => `${r.name} ${r.floor} ${r.open}`) })),
+            levels: p.levels.map((l) => ({ id: l.id, below: l.below, walls: l.walls.length, doors: l.doors.map((d) => d.kind), stairs: l.stairs.map((s) => s.to), rooms: l.rooms.map((r) => `${r.name} ${'floor' in r} ${r.open}`) })),
           }))
         : kept.reason,
     };
@@ -80,8 +80,8 @@ test('worlds from before format 16 get no building plans; stored plans are read 
       kind: 'hall',
       levels: [
         // A door of a kind the app does not know is read as a plain door; a stair to no other level is left out.
-        { id: 'a', below: true, walls: 1, doors: ['secret', 'door'], stairs: ['b'], rooms: ['Hall wood true'] },
-        { id: 'b', below: false, walls: 1, doors: ['secret', 'door'], stairs: ['a'], rooms: ['Hall wood true'] },
+        { id: 'a', below: true, walls: 1, doors: ['secret', 'door'], stairs: ['b'], rooms: ['Hall false true'] },
+        { id: 'b', below: false, walls: 1, doors: ['secret', 'door'], stairs: ['a'], rooms: ['Hall false true'] },
       ],
     },
   ]);
@@ -91,6 +91,7 @@ test('every kind is laid out level by level, with stairs between the levels at t
   await home(page);
   const out = await page.evaluate(async () => {
     const G = await import('/src/lib/plan/generate.ts');
+    const R = await import('/src/lib/plan/render.ts');
     const kinds = ['castle', 'fortress', 'temple', 'shrine', 'tower', 'lighthouse', 'tomb', 'hall', 'mine', 'bridge', 'port', 'battlefield', 'monument'] as const;
     return kinds.map((kind) => {
       const sizes: Record<string, [number, number]> = { castle: [40, 34], fortress: [36, 36], temple: [30, 16.5], shrine: [8, 6.4], tower: [9, 9], lighthouse: [10, 10], tomb: [8, 6.4] };
@@ -113,6 +114,9 @@ test('every kind is laid out level by level, with stairs between the levels at t
         kind,
         levels: p.levels.length === floors + below,
         names: p.levels.map((l) => l.name),
+        // What the floors are made of is worked out from the level, not stored (Caleb).
+        floors: p.levels.map((l) => R.levelFloor({ ...p, id: 'p', landmark: 'l', createdAt: '' }, l)),
+        stored: p.levels.some((l) => l.rooms.some((r) => 'floor' in r)),
         below: p.levels.filter((l) => l.below).length,
         rooms: p.levels.every((l) => l.rooms.length > 0 && l.walls.length > 0),
         ground: p.levels[below].doors.length > 0,
@@ -124,11 +128,12 @@ test('every kind is laid out level by level, with stairs between the levels at t
     });
   });
   for (const k of out) {
-    expect(k, k.kind).toMatchObject({ levels: true, rooms: true, ground: true, stairsMatch: true, linked: true, inSheet: true, same: true });
+    expect(k, k.kind).toMatchObject({ levels: true, rooms: true, ground: true, stairsMatch: true, linked: true, inSheet: true, same: true, stored: false });
   }
   expect(out.find((k) => k.kind === 'lighthouse')!.names.at(-1)).toBe('Lantern');
   expect(out.find((k) => k.kind === 'temple')!.names).toEqual(['Crypt', 'Ground floor']);
   expect(out.find((k) => k.kind === 'castle')!.names).toEqual(['Cellar', 'Ground floor', 'Second floor', 'Third floor']);
+  expect(out.find((k) => k.kind === 'castle')!.floors).toEqual(['earth', 'stone', 'wood', 'wood']);
 });
 
 test('a landmark’s building plan is made from its page, kept, shown level by level, listed, stored apart and deleted with it', async ({ page }, info) => {

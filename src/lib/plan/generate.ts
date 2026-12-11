@@ -1,6 +1,6 @@
 import { newId } from '../ids';
 import { seededRandom } from '../rng';
-import type { BuildingPlan, CityPoint, PlanDoorKind, PlanKind, PlanLevel, PlanRoom, PlanWindowKind } from '../world/types';
+import type { BuildingPlan, CityPoint, PlanDoorKind, PlanKind, PlanLevel, PlanWindowKind } from '../world/types';
 
 // Laying out a building plan (format 16, Caleb): the app's own code. A plan is laid out from its
 // landmark's kind and footprint, level by level (lowest first), with its rooms, walls, doors,
@@ -95,8 +95,8 @@ class Level {
     if (closed && pts.length > 2) pts.push(pts[0]);
     this.level.walls.push({ id: newId(), points: pts, closed, thickness: r2(thickness) });
   }
-  room(name: string, points: P[], floor: PlanRoom['floor'] = 'stone', open = false) {
-    this.level.rooms.push({ id: newId(), name, points: points.map(rp), floor, open, fallen: [] });
+  room(name: string, points: P[], open = false) {
+    this.level.rooms.push({ id: newId(), name, points: points.map(rp), open, fallen: [] });
   }
   door(x: number, y: number, angle: number, width: number, kind: PlanDoorKind = 'door') {
     this.level.doors.push({ id: newId(), x: r2(x), y: r2(y), angle: r2(angle), width: r2(width), kind });
@@ -291,7 +291,7 @@ function plainBuilding(levels: Level[], F: Rect, rand: () => number, o: { outer:
     const top = i === levels.length - 1 && i > ground;
     const list = l.below ? o.names.below : i === ground ? o.names.ground : top && o.names.top ? o.names.top : o.names.upper;
     const names = nameBySize(rooms, list);
-    rooms.forEach((r, k) => l.room(names[k], rectPts(r), l.below ? 'earth' : i === ground ? 'stone' : 'wood'));
+    rooms.forEach((r, k) => l.room(names[k], rectPts(r)));
     // The way in: the middle of the room most to the south along the south wall.
     const doorAt: P[] = [];
     if (i === ground) {
@@ -332,7 +332,7 @@ function roundTower(levels: Level[], F: Rect, rand: () => number, kind: 'tower' 
     l.wall(circlePts(cx, cy, rc, 36), t, true);
     const top = i === levels.length - 1 && i > ground;
     const name = l.below ? names.below : i === ground ? names.ground : top ? names.top : names.mid[(i - ground - 1) % names.mid.length];
-    l.room(name, circlePts(cx, cy, rc, 36), l.below ? 'earth' : i === ground ? 'stone' : 'wood');
+    l.room(name, circlePts(cx, cy, rc, 36));
     if (i === ground) l.door(cx, cy + rc, 0, clamp(rIn * 0.5, 1, 1.6));
     if (l.below) return;
     // Arrow slits on a tower; windows higher up, and all round a lighthouse's lantern.
@@ -384,9 +384,9 @@ function shrine(levels: Level[], F: Rect, rand: () => number) {
         l.door((C.x0 + C.x1) / 2, C.y1, 0, clamp(wOf(C) * 0.3, 1, 1.6), 'double');
         windowsAlong(l, [C.x0, C.y0], [C.x0, C.y1], 2.5, 0.8, 'window', [], 0.8);
       }
-    } else if (l.below) l.room('Crypt', rectPts(C), 'earth');
+    } else if (l.below) l.room('Crypt', rectPts(C));
     else {
-      l.room(i === levels.length - 1 ? 'Bell chamber' : 'Upper room', rectPts(C), 'wood');
+      l.room(i === levels.length - 1 ? 'Bell chamber' : 'Upper room', rectPts(C));
       for (const [a, b] of sidesOf(C)) windowsAlong(l, a, b, 3, 0.8, 'window', [[sx, sy]], 0.8);
     }
   });
@@ -441,7 +441,7 @@ function tomb(levels: Level[], F: Rect, sheet: Rect, rand: () => number) {
         ],
         vt,
       );
-      l.room('Passage', rectPts({ ...V, x0: px0, x1: px1 }), 'stone');
+      l.room('Passage', rectPts({ ...V, x0: px0, x1: px1 }));
       const n = Math.max(2, Math.round(hOf(V) / 3.2));
       for (const [x0, x1, side] of [
         [V.x0, px0, -1],
@@ -458,7 +458,7 @@ function tomb(levels: Level[], F: Rect, sheet: Rect, rand: () => number) {
               ],
               vt,
             );
-          l.room(n > 2 && k === n - 1 && side > 0 ? 'Ossuary' : 'Vault', rectPts({ x0, y0, x1, y1 }), 'earth');
+          l.room(n > 2 && k === n - 1 && side > 0 ? 'Ossuary' : 'Vault', rectPts({ x0, y0, x1, y1 }));
           l.door(side < 0 ? px0 : px1, (y0 + y1) / 2, 90, 0.9, rand() < 0.15 ? 'secret' : 'door');
         }
       }
@@ -604,11 +604,11 @@ function temple(levels: Level[], F: Rect, sheet: Rect, rand: () => number) {
         );
         l.door(x, (K.y0 + K.y1) / 2, 90, 1.2, 'arch');
       }
-      for (let k = 0; k < n; k++) l.room(k === n - 1 ? 'Crypt' : 'Undercroft', rectPts({ ...K, x0: K.x0 + (wOf(K) * k) / n, x1: K.x0 + (wOf(K) * (k + 1)) / n }), 'earth');
+      for (let k = 0; k < n; k++) l.room(k === n - 1 ? 'Crypt' : 'Undercroft', rectPts({ ...K, x0: K.x0 + (wOf(K) * k) / n, x1: K.x0 + (wOf(K) * (k + 1)) / n }));
     } else {
       const top = i === levels.length - 1;
       l.wall(rectPts(T), t, true);
-      l.room(top ? 'Belfry' : i === ground + 1 ? 'Gallery' : 'Ringing chamber', rectPts(T), 'wood');
+      l.room(top ? 'Belfry' : i === ground + 1 ? 'Gallery' : 'Ringing chamber', rectPts(T));
       for (const [a, b] of sidesOf(T)) windowsAlong(l, a, b, 3, top ? 1.4 : 0.8, top ? 'window' : 'slit', [[tsx, tsy]], 0.9);
     }
   });
@@ -733,14 +733,14 @@ function courtyardCastle(levels: Level[], F: Rect, rand: () => number, fortress:
     void k;
     return { x: p[0] + Math.cos(out) * d, y: p[1] + Math.sin(out) * d, r };
   };
-  const tower = (l: Level, p: P, name: string, floor: PlanRoom['floor']) => {
+  const tower = (l: Level, p: P, name: string) => {
     if (round) {
       l.wall(circlePts(p[0], p[1], rtc, 32), tt, true);
-      l.room(name, circlePts(p[0], p[1], rtc, 32), floor);
+      l.room(name, circlePts(p[0], p[1], rtc, 32));
     } else {
       const sq: Rect = { x0: p[0] - rtc, y0: p[1] - rtc, x1: p[0] + rtc, y1: p[1] + rtc };
       l.wall(rectPts(sq), tt, true);
-      l.room(name, rectPts(sq), floor);
+      l.room(name, rectPts(sq));
     }
   };
   /** A door in a tower's wall, the way given from its middle (round: on the circle; square: on the side facing it). */
@@ -782,7 +782,7 @@ function courtyardCastle(levels: Level[], F: Rect, rand: () => number, fortress:
     );
   };
   /** A range's rooms on one level: its inner wall facing the courtyard, the walls between rooms, the rooms (notched round the towers). */
-  const range = (l: Level, band: Rect, side: 'n' | 'e' | 'w', rooms: { rooms: Rect[]; walls: number[] }, names: string[], floor: PlanRoom['floor'], doorsOut: boolean) => {
+  const range = (l: Level, band: Rect, side: 'n' | 'e' | 'w', rooms: { rooms: Rect[]; walls: number[] }, names: string[], doorsOut: boolean) => {
     if (side === 'n')
       l.wall(
         [
@@ -818,7 +818,7 @@ function courtyardCastle(levels: Level[], F: Rect, rand: () => number, fortress:
         ti * 0.8,
       );
     rooms.rooms.forEach((r, k) => {
-      l.room(names[k], notched(r, towers, rtc, round), floor);
+      l.room(names[k], notched(r, towers, rtc, round));
       if (!doorsOut) return;
       // A door onto the courtyard, where the room faces it.
       if (side === 'n') {
@@ -846,7 +846,7 @@ function courtyardCastle(levels: Level[], F: Rect, rand: () => number, fortress:
     // Towers on every level: dungeons below, chambers above.
     towers.forEach((p, k) => {
       const name = l.below ? (k === 2 ? 'Dungeon' : 'Tower cellar') : i === top && upper > 0 ? (fortress ? 'Bastion top' : 'Tower top') : towerNames[k];
-      tower(l, p, name, l.below ? 'earth' : upper > 0 ? 'wood' : 'stone');
+      tower(l, p, name);
       const toYard = Math.atan2(ccy - p[1], cx - p[0]);
       if (l.below) {
         if (k < 2) towerDoor(l, p, toYard, 1);
@@ -894,16 +894,16 @@ function courtyardCastle(levels: Level[], F: Rect, rand: () => number, fortress:
         ],
         tc,
       );
-      range(l, N, 'n', northRooms, nameBySize(northRooms.rooms, ['Cellar', 'Storeroom', 'Wine cellar', 'Well room']), 'earth', false);
+      range(l, N, 'n', northRooms, nameBySize(northRooms.rooms, ['Cellar', 'Storeroom', 'Wine cellar', 'Well room']), false);
       for (let k = 1; k < northRooms.rooms.length; k++) l.door(northRooms.walls[k - 1], (N.y0 + N.y1) / 2, 90, 1.1);
       return;
     }
     if (upper <= 1) curtain(l);
     if (upper === 0) {
-      range(l, N, 'n', northRooms, northNames, 'stone', true);
-      if (E && eastRooms) range(l, E, 'e', eastRooms, eastNames, 'stone', true);
-      if (Wr && westRooms) range(l, Wr, 'w', westRooms, westNames, 'stone', true);
-      l.room('Courtyard', notched(yard, towers, rtc, round), 'earth', true);
+      range(l, N, 'n', northRooms, northNames, true);
+      if (E && eastRooms) range(l, E, 'e', eastRooms, eastNames, true);
+      if (Wr && westRooms) range(l, Wr, 'w', westRooms, westNames, true);
+      l.room('Courtyard', notched(yard, towers, rtc, round), true);
       // Arrow slits through the curtain into the ranges.
       for (const r of northRooms.rooms) windowsAlong(l, [Math.max(r.x0, G.x0 + rtc), G.y0], [Math.min(r.x1, G.x1 - rtc), G.y0], 4.5, 0.5, 'slit', [], 1);
       if (E && eastRooms) for (const r of eastRooms.rooms) windowsAlong(l, [G.x1, r.y0], [G.x1, Math.min(r.y1, G.y1 - rtc)], 4.5, 0.5, 'slit', [], 1);
@@ -947,7 +947,7 @@ function courtyardCastle(levels: Level[], F: Rect, rand: () => number, fortress:
       } else l.door(gx, G.y1, 0, clamp(gp - 0.4, 2.4, 4.4), 'portcullis');
     } else if (upper === 1) {
       // The ranges' upper floor.
-      range(l, N, 'n', northRooms, nameBySize(northRooms.rooms, upperNames), 'wood', false);
+      range(l, N, 'n', northRooms, nameBySize(northRooms.rooms, upperNames), false);
       for (let k = 1; k < northRooms.rooms.length; k++) l.door(northRooms.walls[k - 1], (N.y0 + N.y1) / 2, 90, 1);
       for (const r of northRooms.rooms) windowsAlong(l, [Math.max(r.x0, yard.x0), N.y1], [Math.min(r.x1, yard.x1), N.y1], 3.5, 1.2, 'window', [], 1);
       if (gatehouse) {
@@ -961,7 +961,7 @@ function courtyardCastle(levels: Level[], F: Rect, rand: () => number, fortress:
           ],
           tc * 0.8,
         );
-        l.room('Gate chamber', rectPts(R), 'wood');
+        l.room('Gate chamber', rectPts(R));
         windowsAlong(l, [R.x0, R.y1], [R.x1, R.y1], 2.2, 0.45, 'slit', [], 0.8);
       }
     }

@@ -322,14 +322,14 @@ export interface PlanStair {
 
 /**
  * A room: its name and its outline (along the middle of its walls). Beside the agreed shape:
- * what its floor is (drawn in the painterly look), and whether it is open to the sky (a yard).
- * In ruins, where its floor has fallen through.
+ * whether it is open to the sky (a yard). In ruins, where its floor has fallen through. What its
+ * floor is made of (drawn in the painterly look) is worked out from its level each time it is
+ * drawn, never stored (Caleb).
  */
 export interface PlanRoom {
   id: string;
   name: string;
   points: CityPoint[];
-  floor: 'stone' | 'wood' | 'earth';
   open: boolean;
   fallen: CityPoint[][];
 }

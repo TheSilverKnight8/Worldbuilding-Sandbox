@@ -362,7 +362,6 @@ function readCityMaps(v: unknown, records: Record<string, WorldRecord>): CityMap
 const PLAN_KIND_SET = new Set<string>(PLAN_KINDS);
 const DOOR_KINDS = new Set<string>(['door', 'double', 'secret', 'arch', 'portcullis']);
 const WINDOW_KINDS = new Set<string>(['window', 'slit']);
-const FLOORS = new Set<string>(['stone', 'wood', 'earth']);
 const list = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max) : []).map((x) => rec(x));
 
 /** A building plan's levels (stored in its blob, `PLAN_FIELDS` in the store): what reads of them, lowest first. */
@@ -396,7 +395,6 @@ export function readPlanBulk(r: Record<string, unknown>): Pick<BuildingPlan, 'le
         id: x.id as string,
         name: isStr(x.name) ? x.name : '',
         points: readPoints(x.points, 4000),
-        floor: (isStr(x.floor) && FLOORS.has(x.floor) ? x.floor : 'stone') as PlanRoom['floor'],
         open: x.open === true,
         fallen: (Array.isArray(x.fallen) ? x.fallen.slice(0, 100) : []).map((a) => readPoints(a, 1000)).filter((a) => a.length >= 3),
       }))

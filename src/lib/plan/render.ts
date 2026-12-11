@@ -43,7 +43,7 @@ const PLAN_PAINTERLY = {
   rock: '#8f8676',
   wall: '#a59c8b',
   wallInk: '#3a342c',
-  floors: { stone: '#d6cfbd', wood: '#c9a273', earth: '#b8a07c' } as Record<PlanRoom['floor'], string>,
+  floors: { stone: '#d6cfbd', wood: '#c9a273', earth: '#b8a07c' } as Record<RoomFloor, string>,
   open: '#c4b78f',
   glass: '#b9d3df',
   sill: '#c9c1af',
@@ -77,6 +77,8 @@ interface StairMark {
   down: boolean;
 }
 interface Prepared {
+  /** What the level's floors are made of, when this was worked out. */
+  ground: RoomFloor;
   rooms: Path2D;
   byFloor: Map<Floor, Path2D>;
   /** Wood floors' boards (painterly). */
@@ -212,9 +214,22 @@ function hatchOf(plan: BuildingPlan, level: PlanLevel, seed: number): Path2D {
   return out;
 }
 
+/**
+ * What a level's floors are made of (drawn in the painterly look), worked out each time, never
+ * stored (Caleb): earth below ground, stone on the ground floor (the lowest level above ground),
+ * wood on the floors above it.
+ */
+export function levelFloor(plan: BuildingPlan, level: PlanLevel): RoomFloor {
+  if (level.below) return 'earth';
+  const ground = plan.levels.find((l) => !l.below);
+  return !ground || ground.id === level.id ? 'stone' : 'wood';
+}
+
 function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
+  const lf = levelFloor(plan, level);
   const had = prepared.get(level);
-  if (had) return had;
+  // Worked out again when the level's floor has changed (levels added or deleted below it).
+  if (had && had.ground === lf) return had;
   const rooms = new Path2D();
   const byFloor = new Map<Floor, Path2D>();
   const boards = new Path2D();
@@ -233,7 +248,7 @@ function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
   for (const r of level.rooms) {
     if (r.points.length < 3) continue;
     polyPath(rooms, r.points, true);
-    const f = r.open ? 'open' : r.floor;
+    const f: Floor = r.open ? 'open' : lf;
     let p = byFloor.get(f);
     if (!p) byFloor.set(f, (p = new Path2D()));
     polyPath(p, r.points, true);
@@ -289,7 +304,7 @@ function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
     const minus = roomAt(o.x - nx * off, o.y - ny * off);
     const side = plus && !minus ? 1 : minus && !plus ? -1 : plus ? 1 : 0;
     const r = side > 0 ? plus : side < 0 ? minus : null;
-    const fl = (x: PlanRoom | null): Floor | null => (x ? (x.open ? 'open' : x.floor) : null);
+    const fl = (x: PlanRoom | null): Floor | null => (x ? (x.open ? 'open' : lf) : null);
     return { x: o.x, y: o.y, angle: o.angle, width: o.width, t, side, floor: fl(r), plus: fl(plus), minus: fl(minus) };
   };
   // Stairs: up, down, or both where two come to the same spot (a spiral through several levels).
@@ -347,6 +362,7 @@ function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
     if (placed) names.push(placed);
   }
   const p: Prepared = {
+    ground: lf,
     rooms,
     byFloor,
     boards,
@@ -751,7 +767,8 @@ function drawDoor(ctx: CanvasRenderingContext2D, o: PlanDrawOpening, atlas: bool
   ctx.restore();
 }
 type PlanDrawOpening = Opening & { kind: string };
-type Floor = PlanRoom['floor'] | 'open';
+type RoomFloor = 'stone' | 'wood' | 'earth';
+type Floor = RoomFloor | 'open';
 /** What an opening's gap is filled with, and the ground on each side of it. */
 interface Fills {
   gap: CanvasPattern | string;
