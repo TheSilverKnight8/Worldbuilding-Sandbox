@@ -73,3 +73,8 @@ export const lastMapFor = (worldId: string) => stored(`worldbuilding-sandbox:las
 const cityDistrictsFor = (worldId: string) => stored(`worldbuilding-sandbox:city-districts:${worldId}`);
 export const cityDistrictsShownFor = (worldId: string) => cityDistrictsFor(worldId).get() !== 'off';
 export const setCityDistrictsShown = (worldId: string, on: boolean) => cityDistrictsFor(worldId).set(on ? 'on' : 'off');
+
+/** Whether a building plan's grid is shown (format 16, Caleb: a switch, off at first), per world. */
+const planGridFor = (worldId: string) => stored(`worldbuilding-sandbox:plan-grid:${worldId}`);
+export const planGridShownFor = (worldId: string) => planGridFor(worldId).get() === 'on';
+export const setPlanGridShown = (worldId: string, on: boolean) => planGridFor(worldId).set(on ? 'on' : 'off');

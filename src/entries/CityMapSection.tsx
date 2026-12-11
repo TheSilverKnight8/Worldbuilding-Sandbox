@@ -1,13 +1,14 @@
 import { useNavigate } from 'react-router';
-import { Castle } from 'lucide-react';
+import { Castle, DraftingCompass } from 'lucide-react';
 import { alertDialog } from '../components/dialogs';
 import { LANDMARK_PICTURES, pictureOf } from '../lib/city/landmarks';
 import { isPlaced } from '../lib/city/place';
-import { openCity, startCity } from '../lib/store';
+import { openCity, openPlan, startCity, startPlan } from '../lib/store';
 import type { WorldDoc, WorldRecord } from '../lib/world/types';
 
 // A settlement's city map (format 15, Caleb): made from its page, once it is placed on the world
-// map (its ground comes from there), and opened from here after.
+// map (its ground comes from there), and opened from here after. A landmark's building plan
+// (format 16) likewise.
 
 export function CityMapSection({ entry, doc }: { entry: WorldRecord; doc: WorldDoc }) {
   const navigate = useNavigate();
@@ -78,6 +79,48 @@ export function LandmarkCityMaps({ entry, doc }: { entry: WorldRecord; doc: Worl
         </ul>
       ) : (
         <p className="entry-muted">Not on a city map yet: click a landmark on a city map to link it here.</p>
+      )}
+    </section>
+  );
+}
+
+/** A landmark entry's building plan (format 16, Caleb): made from its page, and opened from here after (and from a linked landmark on a city map). */
+export function LandmarkPlanSection({ entry, doc }: { entry: WorldRecord; doc: WorldDoc }) {
+  const navigate = useNavigate();
+  if (entry.kind !== 'landmark') return null;
+  const plan = doc.buildingPlans.find((p) => p.landmark === entry.id);
+  const open = () => {
+    if (!plan) return;
+    openPlan(plan.id);
+    navigate(`/world/${doc.id}`);
+  };
+  const make = () => {
+    const r = startPlan(entry.id);
+    if (!r.ok) return void alertDialog({ title: 'Could not make a building plan', body: r.reason });
+    navigate(`/world/${doc.id}`);
+  };
+  return (
+    <section className="entry-section" aria-label="Building plan">
+      <h2 className="entry-h">Building plan</h2>
+      {plan ? (
+        <p>
+          <button type="button" className="entry-backlink inline-flex items-center gap-1" onClick={open}>
+            <DraftingCompass className="size-3.5" />
+            Open the building plan
+          </button>
+          <span className="entry-muted">
+            {' '}
+            {plan.levels.length} {plan.levels.length === 1 ? 'level' : 'levels'}, laid out on {new Date(plan.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}
+          </span>
+        </p>
+      ) : (
+        <p>
+          <button type="button" className="entry-backlink inline-flex items-center gap-1" onClick={make}>
+            <DraftingCompass className="size-3.5" />
+            Make a building plan
+          </button>
+          <span className="entry-muted"> laid out from its Kind{doc.cityMaps.some((c) => c.landmarks.some((l) => l.entry === entry.id)) ? ' and its footprint on a city map' : ''}</span>
+        </p>
       )}
     </section>
   );

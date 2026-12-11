@@ -1,22 +1,24 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { X } from 'lucide-react';
+import { DraftingCompass, X } from 'lucide-react';
 import { alertDialog } from '../components/dialogs';
 import { Button, IconButton, Input, Select } from '../components/ui';
 import { LANDMARK_PICTURES, landmarkLabel, pictureOf } from '../lib/city/landmarks';
-import { linkLandmark, newLandmarkEntry } from '../lib/store';
+import { linkLandmark, newLandmarkEntry, openPlan } from '../lib/store';
 import type { CityLandmark, CityMap, WorldDoc } from '../lib/world/types';
 
 // A landmark picked on a city map (city maps, part 2, Caleb): linked to a landmark entry the world
 // has, or to a new one made here, or its link taken off. Its picture follows the linked entry's
 // Kind where that kind has one. Shown over the map when looking, and beside it in Landmarks mode
-// (`docked`), with the landmark's own settings (`children`).
+// (`docked`), with the landmark's own settings (`children`). A linked entry's building plan
+// (format 16) is opened from here.
 
 export function LandmarkPanel({ world, city, landmark, onClose, docked = false, children }: { world: WorldDoc; city: CityMap; landmark: CityLandmark; onClose: () => void; docked?: boolean; children?: ReactNode }) {
   const [choice, setChoice] = useState('');
   const [name, setName] = useState('');
   const picture = pictureOf(landmark, world);
   const entry = landmark.entry ? world.records[landmark.entry] : undefined;
+  const plan = entry ? world.buildingPlans.find((p) => p.landmark === entry.id) : undefined;
   const entries = Object.values(world.records)
     .filter((r) => r.kind === 'landmark')
     .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
@@ -71,7 +73,14 @@ export function LandmarkPanel({ world, city, landmark, onClose, docked = false, 
             Unlink
           </Button>
         </div>
-      ) : (
+      ) : null}
+      {entry && plan && (
+        <Button size="sm" onClick={() => openPlan(plan.id)} data-testid="open-plan">
+          <DraftingCompass className="size-4" />
+          Open the building plan
+        </Button>
+      )}
+      {entry ? null : (
         <div className="space-y-2.5">
           <div className="space-y-1">
             <span className="block text-xs font-medium">Link it to a landmark entry</span>

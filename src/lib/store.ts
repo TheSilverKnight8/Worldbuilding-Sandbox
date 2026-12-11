@@ -10,7 +10,7 @@ import { fitCliffs } from './map/cliffs';
 import { fitRivers } from './map/rivers';
 import { DEFAULT_LAND_ELEVATION } from './map/terrain';
 import { newSeed } from './rng';
-import { FORMAT_VERSION, download, emptyRegions, exportFile, exportFileName, readCityBulk, readExportFile, readWorld } from './world/format';
+import { FORMAT_VERSION, download, emptyRegions, exportFile, exportFileName, readCityBulk, readExportFile, readPlanBulk, readWorld } from './world/format';
 import { KIND_LABEL, linksIn, withoutRef, type EntryKind } from './world/entries';
 import { WORLD_MAP, mapInfoOf, withEveryMap, withMapInfo } from './world/maps';
 import { lastMapFor } from './session';
@@ -18,7 +18,8 @@ import { checkBox, sectionItems, type RegionBox } from './map/regional';
 import type { CityLayout } from './city/generate';
 import { isPlaced } from './city/place';
 import { LANDMARK_PICTURES, pictureOf } from './city/landmarks';
-import { metaOf, type BiomeFields, type CityMap, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type RegionalMap, type River, type Road, type Decoration, type RegionLayer, REGION_LAYERS, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
+import type { PlanLayout } from './plan/generate';
+import { metaOf, type BiomeFields, type BuildingPlan, type CityMap, type Cliff, type MapText, type FieldValue, type IconSet, type MapInfo, type PlacedIcon, type RegionalMap, type River, type Road, type Decoration, type RegionLayer, REGION_LAYERS, type WorldBlob, type WorldDoc, type WorldMeta, type WorldRecord } from './world/types';
 
 export interface SaveStatus {
   state: 'saved' | 'saving' | 'error';
@@ -61,6 +62,10 @@ export interface AppState {
   cityKey: string | null;
   /** The settlement whose city map is being made (its preview shown in the Map view), or null. */
   makingCity: string | null;
+  /** The building plan shown in the Map view instead of the map (format 16), or null. */
+  planKey: string | null;
+  /** The landmark entry whose building plan is being made (its preview shown in the Map view), or null. */
+  makingPlan: string | null;
 }
 
 let state: AppState = {
@@ -75,7 +80,12 @@ let state: AppState = {
   makingRegional: false,
   cityKey: null,
   makingCity: null,
+  planKey: null,
+  makingPlan: null,
 };
+
+/** The Map view showing a map: no city map or building plan shown or being made. */
+const NO_SHEET = { cityKey: null, makingCity: null, planKey: null, makingPlan: null } as const;
 
 export function dismissNotice() {
   set({ notice: null });
@@ -148,7 +158,7 @@ const FULL = `There are already ${MAX_WORLDS} worlds, the most the app holds. De
 export async function createWorld(name: string): Promise<Result<string>> {
   if (state.worlds.length >= MAX_WORLDS) return { ok: false, reason: FULL, full: true };
   const now = new Date().toISOString();
-  const doc: WorldDoc = { id: newId(), name: name.trim() || 'Untitled world', createdAt: now, updatedAt: now, records: {}, map: null, regionalMaps: [], cityMaps: [] };
+  const doc: WorldDoc = { id: newId(), name: name.trim() || 'Untitled world', createdAt: now, updatedAt: now, records: {}, map: null, regionalMaps: [], cityMaps: [], buildingPlans: [] };
   try {
     await writeWorld(metaOf(doc), { id: doc.id, version: FORMAT_VERSION, doc });
   } catch (e) {
@@ -220,18 +230,18 @@ export async function openWorld(id: string) {
       unlock();
       return set({ open: { kind: 'missing', id } });
     }
-    // Only the city map shown last is read now; the others when shown (Caleb, after size testing).
-    // A world in an older format has them all read, to be saved again whole in the current one.
+    // Only the city map or building plan shown last is read now; the others when shown (Caleb, after
+    // size testing). A world in an older format has them all read, to be saved again whole in the current one.
     const lastShown = lastMapFor(id).get();
-    const keepCity = lastShown?.startsWith(CITY_PREFIX) ? lastShown.slice(CITY_PREFIX.length) : null;
-    const whole = await withItems(id, stored.doc, stored.version === FORMAT_VERSION ? { keepCity } : undefined);
+    const keep = lastShown?.startsWith(CITY_PREFIX) ? lastShown.slice(CITY_PREFIX.length) : lastShown?.startsWith(PLAN_PREFIX) ? lastShown.slice(PLAN_PREFIX.length) : null;
+    const whole = await withItems(id, stored.doc, stored.version === FORMAT_VERSION ? { keep } : undefined);
     if (stale()) return;
     const parsed = readWorld(whole.doc, stored.version);
     if (!parsed.ok) {
       unlock();
       return set({ open: { kind: 'error', id, message: parsed.reason } });
     }
-    unloadedCities = new Set(whole.deferred);
+    unloaded = new Set(whole.deferred);
     let world = parsed.data;
     let lostMap = false;
     let seeded = false;
@@ -273,7 +283,7 @@ export async function openWorld(id: string) {
       world = { ...s.doc, map: s.map };
       seeded = true;
     }
-    set({ open: { kind: 'ready', world }, save: { state: 'saved' }, mapKey: WORLD_MAP, makingRegional: false, cityKey: null, makingCity: null });
+    set({ open: { kind: 'ready', world }, save: { state: 'saved' }, mapKey: WORLD_MAP, makingRegional: false, ...NO_SHEET });
     emitMap('all');
     // The regional maps' items read from their own blobs are saved as they are. Those that were not
     // (in the record, from an imported file; or unreadable), and all of them when the world was
@@ -283,22 +293,27 @@ export async function openWorld(id: string) {
       if (stored.version === FORMAT_VERSION && whole.fromBlob.has(r.id)) savedItems.set(r.id, itemsOf(r.map));
       else itemsToWrite = true;
     }
-    for (const c of world.cityMaps) {
-      if (unloadedCities.has(c.id)) continue;
-      if (stored.version === FORMAT_VERSION && whole.fromBlob.has(c.id)) savedItems.set(c.id, cityItemsOf(c));
-      else itemsToWrite = true;
-    }
+    for (const k of APART_KINDS)
+      for (const c of apartOf(world, k)) {
+        if (unloaded.has(c.id)) continue;
+        if (stored.version === FORMAT_VERSION && whole.fromBlob.has(c.id)) savedItems.set(c.id, partsOf(k, c));
+        else itemsToWrite = true;
+      }
     // A world saved by an older version of the app is saved again in the current format.
     if (stored.version < FORMAT_VERSION || lostMap || seeded || riversFitted || itemsToWrite) markDirty();
     const notices: string[] = [];
     if (lostMap) notices.push('Part of this map’s stored data could not be read and was reset.');
     if (whole.lost) notices.push(`The icons, rivers, roads and text of ${whole.lost === 1 ? 'a regional map' : `${whole.lost} regional maps`} could not be read.`);
-    if (whole.lostCities) notices.push(`The buildings, streets, walls, fields, trees and ground of ${whole.lostCities === 1 ? 'a city map' : `${whole.lostCities} city maps`} could not be read.`);
+    for (const k of APART_KINDS) {
+      const n = whole.lostApart[k];
+      if (n) notices.push(`${APART[k].what} ${n === 1 ? `a ${APART[k].one}` : `${n} ${APART[k].many}`} could not be read.`);
+    }
     if (notices.length) set({ notice: notices.join(' ') });
     // The map shown last time, if it was a regional map that is still there.
     const last = lastShown;
     if (last && last !== WORLD_MAP && world.regionalMaps.some((r) => r.id === last)) await openMap(last);
     else if (last?.startsWith(CITY_PREFIX) && world.cityMaps.some((c) => c.id === last.slice(CITY_PREFIX.length))) openCity(last.slice(CITY_PREFIX.length));
+    else if (last?.startsWith(PLAN_PREFIX) && world.buildingPlans.some((c) => c.id === last.slice(PLAN_PREFIX.length))) openPlan(last.slice(PLAN_PREFIX.length));
   } catch (e) {
     if (stale()) return;
     unlock();
@@ -314,9 +329,9 @@ export async function closeWorld() {
   loadingMaps.clear();
   dirtyLayers.clear();
   savedItems.clear();
-  unloadedCities = new Set();
-  loadingCities.clear();
-  if (state.open.kind !== 'none') set({ open: { kind: 'none' }, notice: null, mapKey: WORLD_MAP, makingRegional: false, cityKey: null, makingCity: null });
+  unloaded = new Set();
+  loading.clear();
+  if (state.open.kind !== 'none') set({ open: { kind: 'none' }, notice: null, mapKey: WORLD_MAP, makingRegional: false, ...NO_SHEET });
 }
 
 /** Changes the open world. Every change goes through here, and saves by itself. */
@@ -425,81 +440,90 @@ function changedItems(doc: WorldDoc) {
     ITEM_FIELDS.forEach((f, i) => (body[f] = refs[i]));
     out.push({ id: r.id, refs, blob: { worldId: doc.id, id: itemsBlobOf(r.map), type: 'application/json', data: new Blob([JSON.stringify(body)], { type: 'application/json' }) } });
   }
-  for (const c of doc.cityMaps) {
-    // Not in memory: stored as it is.
-    if (unloadedCities.has(c.id)) continue;
-    const refs = cityItemsOf(c);
-    const last = savedItems.get(c.id);
-    if (last && last.every((v, i) => v === refs[i])) continue;
-    const body: Record<string, unknown> = { version: FORMAT_VERSION };
-    CITY_FIELDS.forEach((f, i) => (body[f] = refs[i]));
-    out.push({ id: c.id, refs, blob: { worldId: doc.id, id: cityBlobOf(c.id), type: 'application/json', data: new Blob([JSON.stringify(body)], { type: 'application/json' }) } });
-  }
+  for (const k of APART_KINDS)
+    for (const c of apartOf(doc, k)) {
+      // Not in memory: stored as it is.
+      if (unloaded.has(c.id)) continue;
+      const refs = partsOf(k, c);
+      const last = savedItems.get(c.id);
+      if (last && last.every((v, i) => v === refs[i])) continue;
+      const body: Record<string, unknown> = { version: FORMAT_VERSION };
+      APART[k].fields.forEach((f, i) => (body[f] = refs[i]));
+      out.push({ id: c.id, refs, blob: { worldId: doc.id, id: APART[k].blobOf(c.id), type: 'application/json', data: new Blob([JSON.stringify(body)], { type: 'application/json' }) } });
+    }
   return out;
 }
 
-/** The world as it is stored: its regional maps without their items, and its city maps without their buildings, ground and the rest of their bulk, which are in their blobs. */
+/** The world as it is stored: its regional maps without their items, its city maps without their buildings, ground and the rest of their bulk, and its building plans without their levels, which are in their blobs. */
 function storedForm(doc: WorldDoc): unknown {
-  if (!doc.regionalMaps.length && !doc.cityMaps.length) return doc;
-  return {
+  if (!doc.regionalMaps.length && !doc.cityMaps.length && !doc.buildingPlans.length) return doc;
+  const out: Record<string, unknown> = {
     ...doc,
     regionalMaps: doc.regionalMaps.map((r) => {
       const map: Partial<MapInfo> = { ...r.map };
       for (const f of ITEM_FIELDS) delete map[f];
       return { ...r, map, itemsBlob: itemsBlobOf(r.map) };
     }),
-    cityMaps: doc.cityMaps.map((c) => {
-      const rest: Partial<CityMap> = { ...c };
-      for (const f of CITY_FIELDS) delete rest[f];
-      return { ...rest, itemsBlob: cityBlobOf(c.id) };
-    }),
   };
+  for (const k of APART_KINDS)
+    out[APART[k].list] = apartOf(doc, k).map((c) => {
+      const rest: Record<string, unknown> = { ...c };
+      for (const f of APART[k].fields) delete rest[f];
+      return { ...rest, itemsBlob: APART[k].blobOf(c.id) };
+    });
+  return out;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /**
- * A world as stored, with each regional map's items put back from its blob, ready to read. Also
- * the IDs of those blobs, the regional maps whose items came from them, and how many could not
- * be read (left without items). With `lazy`, the city maps' blobs are not read, except
- * `keepCity`'s and those of city maps stored as at first (some of their bulk in the record, to be
- * saved apart whole); the others are `deferred`, read when shown (`loadCity`).
+ * A world as stored, with each regional map's items, each city map's bulk and each building
+ * plan's levels put back from their blobs, ready to read. Also the IDs of those blobs, those whose
+ * parts came from them, and how many could not be read (left without them). With `lazy`, the city
+ * maps' and building plans' blobs are not read, except `keep`'s (the one shown last) and those of
+ * city maps stored as at first (some of their bulk in the record, to be saved apart whole); the
+ * others are `deferred`, read when shown (`loadApart`).
  */
-async function withItems(worldId: string, raw: unknown, lazy?: { keepCity: string | null }) {
+async function withItems(worldId: string, raw: unknown, lazy?: { keep: string | null }) {
   const blobs = new Set<string>();
   const fromBlob = new Set<string>();
   const deferred = new Set<string>();
   let lost = 0;
-  let lostCities = 0;
-  if (!isObj(raw)) return { doc: raw, blobs, fromBlob, deferred, lost, lostCities };
-  // City maps' buildings, ground, streets, squares, walls, fields and trees (format 15).
-  const cityMaps = !Array.isArray(raw.cityMaps)
-    ? raw.cityMaps
-    : await Promise.all(
-        raw.cityMaps.map(async (item: unknown) => {
-          if (!isObj(item) || typeof item.itemsBlob !== 'string') return item;
-          blobs.add(item.itemsBlob);
-          if (lazy && typeof item.id === 'string' && item.id !== lazy.keepCity && !CITY_FIELDS.some((f) => f in item)) {
-            deferred.add(item.id);
-            return item;
-          }
-          try {
-            const b = await getBlob(worldId, item.itemsBlob);
-            const v: unknown = b ? JSON.parse(await b.data.text()) : null;
-            if (!isObj(v)) throw new Error('unreadable');
-            const whole: Record<string, unknown> = { ...item };
-            // A blob written before the rest was stored apart has only the buildings and ground: the
-            // rest is in the record, and it is all written to the blob at the next save.
-            for (const f of CITY_FIELDS) if (f in v) whole[f] = v[f];
-            if (typeof item.id === 'string' && CITY_FIELDS.every((f) => f in v)) fromBlob.add(item.id);
-            return whole;
-          } catch {
-            lostCities++;
-            return item;
-          }
-        }),
-      );
-  if (!Array.isArray(raw.regionalMaps)) return { doc: { ...raw, cityMaps }, blobs, fromBlob, deferred, lost, lostCities };
+  const lostApart: Record<ApartKind, number> = { city: 0, plan: 0 };
+  if (!isObj(raw)) return { doc: raw, blobs, fromBlob, deferred, lost, lostApart };
+  // City maps' buildings, ground, streets, squares, walls, fields and trees (format 15), and building plans' levels (format 16).
+  const apart: Record<string, unknown> = {};
+  for (const k of APART_KINDS) {
+    const { list, fields } = APART[k];
+    const items = raw[list];
+    apart[list] = !Array.isArray(items)
+      ? items
+      : await Promise.all(
+          items.map(async (item: unknown) => {
+            if (!isObj(item) || typeof item.itemsBlob !== 'string') return item;
+            blobs.add(item.itemsBlob);
+            if (lazy && typeof item.id === 'string' && item.id !== lazy.keep && !fields.some((f) => f in item)) {
+              deferred.add(item.id);
+              return item;
+            }
+            try {
+              const b = await getBlob(worldId, item.itemsBlob);
+              const v: unknown = b ? JSON.parse(await b.data.text()) : null;
+              if (!isObj(v)) throw new Error('unreadable');
+              const whole: Record<string, unknown> = { ...item };
+              // A city map's blob written before the rest was stored apart has only the buildings and
+              // ground: the rest is in the record, and it is all written to the blob at the next save.
+              for (const f of fields) if (f in v) whole[f] = v[f];
+              if (typeof item.id === 'string' && fields.every((f) => f in v)) fromBlob.add(item.id);
+              return whole;
+            } catch {
+              lostApart[k]++;
+              return item;
+            }
+          }),
+        );
+  }
+  if (!Array.isArray(raw.regionalMaps)) return { doc: { ...raw, ...apart }, blobs, fromBlob, deferred, lost, lostApart };
   const regionalMaps = await Promise.all(
     raw.regionalMaps.map(async (item: unknown) => {
       if (!isObj(item) || !isObj(item.map) || typeof item.itemsBlob !== 'string') return item;
@@ -518,88 +542,110 @@ async function withItems(worldId: string, raw: unknown, lazy?: { keepCity: strin
       }
     }),
   );
-  return { doc: { ...raw, regionalMaps, cityMaps }, blobs, fromBlob, deferred, lost, lostCities };
+  return { doc: { ...raw, regionalMaps, ...apart }, blobs, fromBlob, deferred, lost, lostApart };
 }
 
 // A city map's buildings, ground, streets, squares, walls, fields and trees (format 15) are stored
 // apart the same way: they are the bulk of it, and change only when it is edited (Caleb, after size
 // testing: at first only the buildings and ground were, and the rest made saves slow with many
 // city maps). What other screens need of a city map (its landmarks, which link to entries) stays
-// in the record.
+// in the record. A building plan's levels (format 16) are stored apart too: all of a plan but its
+// description.
 const CITY_FIELDS = ['buildings', 'ground', 'streets', 'squares', 'walls', 'fields', 'trees'] as const;
+const PLAN_FIELDS = ['levels'] as const;
 const cityBlobOf = (id: string) => `${id}-city`;
-const cityItemsOf = (c: CityMap): unknown[] => CITY_FIELDS.map((f) => c[f]);
+const planBlobOf = (id: string) => `${id}-plan`;
 
-// Only the city map shown is kept in memory whole (Caleb, after size testing: "only the map shown
-// loaded", as regional maps' grids): the others keep what is in the world's record (their
-// landmarks, districts, text), with their bulk empty, and are read again when shown. One with
-// changes not saved yet is let go once they are. A city map not in memory is never saved (its blob
-// stays as it is) and is not changed by hand.
+/** City maps and building plans: each one's bulk kept in a blob of its own, and in memory only while it is shown. */
+type ApartKind = 'city' | 'plan';
+const APART_KINDS: readonly ApartKind[] = ['city', 'plan'];
+const APART: Record<ApartKind, { list: 'cityMaps' | 'buildingPlans'; fields: readonly string[]; blobOf: (id: string) => string; read: (v: Record<string, unknown>) => object; shown: () => string | null; what: string; one: string; many: string }> = {
+  city: { list: 'cityMaps', fields: CITY_FIELDS, blobOf: cityBlobOf, read: readCityBulk, shown: () => state.cityKey, what: 'The buildings, streets, walls, fields, trees and ground of', one: 'city map', many: 'city maps' },
+  plan: { list: 'buildingPlans', fields: PLAN_FIELDS, blobOf: planBlobOf, read: readPlanBulk, shown: () => state.planKey, what: 'The levels of', one: 'building plan', many: 'building plans' },
+};
+type Apart = { id: string } & Record<string, unknown>;
+const apartOf = (doc: WorldDoc, k: ApartKind) => doc[APART[k].list] as unknown as Apart[];
+const partsOf = (k: ApartKind, x: object): unknown[] => APART[k].fields.map((f) => (x as Record<string, unknown>)[f]);
 
-/** The city maps whose bulk is not in memory now. */
-let unloadedCities = new Set<string>();
-const loadingCities = new Map<string, Promise<void>>();
+// Only the city map or building plan shown is kept in memory whole (Caleb, after size testing:
+// "only the map shown loaded", as regional maps' grids): the others keep what is in the world's
+// record (a city map's landmarks, districts and text; a plan's description), with their bulk
+// empty, and are read again when shown. One with changes not saved yet is let go once they are.
+// One not in memory is never saved (its blob stays as it is) and is not changed by hand.
+
+/** The city maps and building plans whose bulk is not in memory now. */
+let unloaded = new Set<string>();
+const loading = new Map<string, Promise<void>>();
 
 /** True when a city map's buildings, ground and the rest are in memory (it can be shown and changed). */
 export function cityLoaded(id: string) {
-  return !unloadedCities.has(id);
+  return !unloaded.has(id);
 }
 
-/** Puts a city map in the open world without it counting as a change (what was stored, read back; or let go). */
-function replaceCities(fn: (c: CityMap) => CityMap) {
+/** True when a building plan's levels are in memory (it can be shown and changed). */
+export function planLoaded(id: string) {
+  return !unloaded.has(id);
+}
+
+/** Puts city maps or building plans in the open world without it counting as a change (what was stored, read back; or let go). */
+function replaceApart(k: ApartKind, fn: (c: Apart) => Apart) {
   const o = state.open;
   if (o.kind !== 'ready') return;
   let changed = false;
-  const cityMaps = o.world.cityMaps.map((c) => {
+  const items = apartOf(o.world, k).map((c) => {
     const next = fn(c);
     if (next !== c) changed = true;
     return next;
   });
-  if (changed) set({ open: { kind: 'ready', world: { ...o.world, cityMaps } } });
+  if (changed) set({ open: { kind: 'ready', world: { ...o.world, [APART[k].list]: items } } });
 }
 
-/** Reads a city map's bulk from its blob, to show it. */
-function loadCity(id: string): Promise<void> {
-  const busy = loadingCities.get(id);
+/** Reads a city map's or building plan's bulk from its blob, to show it. */
+function loadApart(k: ApartKind, id: string): Promise<void> {
+  const busy = loading.get(id);
   if (busy) return busy;
   const doc = openDoc();
-  if (!doc || !unloadedCities.has(id)) return Promise.resolve();
+  if (!doc || !unloaded.has(id)) return Promise.resolve();
   const worldId = doc.id;
+  const spec = APART[k];
   const p = (async () => {
     let v: Record<string, unknown> | null = null;
     try {
-      const b = await getBlob(worldId, cityBlobOf(id));
+      const b = await getBlob(worldId, spec.blobOf(id));
       const parsed: unknown = b ? JSON.parse(await b.data.text()) : null;
       if (isObj(parsed)) v = parsed;
     } catch {
       v = null;
     }
-    if (openDoc()?.id !== worldId || !unloadedCities.has(id)) return;
-    unloadedCities.delete(id);
-    if (!v) set({ notice: 'The buildings, streets, walls, fields, trees and ground of this city map could not be read.' });
-    replaceCities((c) => {
+    if (openDoc()?.id !== worldId || !unloaded.has(id)) return;
+    unloaded.delete(id);
+    if (!v) set({ notice: `${spec.what} this ${spec.one} could not be read.` });
+    replaceApart(k, (c) => {
       if (c.id !== id || !v) return c;
-      const whole = { ...c, ...readCityBulk(v) };
-      savedItems.set(id, cityItemsOf(whole));
+      const whole = { ...c, ...spec.read(v) };
+      savedItems.set(id, partsOf(k, whole));
       return whole;
     });
-  })().finally(() => loadingCities.delete(id));
-  loadingCities.set(id, p);
+  })().finally(() => loading.delete(id));
+  loading.set(id, p);
   return p;
 }
 
-/** Lets go of the city maps not shown, those saved as they are. */
+/** Lets go of the city maps and building plans not shown, those saved as they are. */
 function unloadHidden() {
-  const empty = readCityBulk({});
-  replaceCities((c) => {
-    if (c.id === state.cityKey || unloadedCities.has(c.id)) return c;
-    const last = savedItems.get(c.id);
-    const refs = cityItemsOf(c);
-    if (!last || !last.every((x, i) => x === refs[i])) return c;
-    unloadedCities.add(c.id);
-    savedItems.delete(c.id);
-    return { ...c, ...empty };
-  });
+  for (const k of APART_KINDS) {
+    const empty = APART[k].read({});
+    const shown = APART[k].shown();
+    replaceApart(k, (c) => {
+      if (c.id === shown || unloaded.has(c.id)) return c;
+      const last = savedItems.get(c.id);
+      const refs = partsOf(k, c);
+      if (!last || !last.every((x, i) => x === refs[i])) return c;
+      unloaded.add(c.id);
+      savedItems.delete(c.id);
+      return { ...c, ...empty };
+    });
+  }
 }
 
 // ---------------------------------------------------------------- export and import
@@ -798,7 +844,7 @@ function scrubDeleted(key: string, data: MapData) {
 export async function openMap(key: string): Promise<Result> {
   const doc = openDoc();
   if (!doc) return { ok: false, reason: 'No world is open.' };
-  if (key === state.mapKey && !state.cityKey && !state.makingCity) return { ok: true, value: undefined };
+  if (key === state.mapKey && !state.cityKey && !state.makingCity && !state.planKey && !state.makingPlan) return { ok: true, value: undefined };
   if (!mapInfoOf(doc, key)) return { ok: false, reason: 'That map is not in this world.' };
   const data = await ensureMap(key);
   const now = openDoc();
@@ -808,11 +854,11 @@ export async function openMap(key: string): Promise<Result> {
     return { ok: false, reason: 'This map’s stored data could not be read.' };
   }
   // A regional map's box is chosen on the world map: showing another map stops choosing it.
-  set({ mapKey: key, cityKey: null, makingCity: null, ...(key !== WORLD_MAP ? { makingRegional: false } : {}) });
+  set({ mapKey: key, ...NO_SHEET, ...(key !== WORLD_MAP ? { makingRegional: false } : {}) });
   lastMapFor(doc.id).set(key === WORLD_MAP ? null : key);
   // Only the world map and the map shown stay loaded (Caleb, after size testing); another is read again when needed. One not saved yet stays until it is.
   for (const k of [...loadedMaps.keys()]) if (k !== WORLD_MAP && k !== key && !dirtyLayers.has(k) && !savingLayers.has(k)) loadedMaps.delete(k);
-  // And a city map shown before is let go of (once saved).
+  // And a city map or building plan shown before is let go of (once saved).
   unloadHidden();
   emitMap('all');
   return { ok: true, value: undefined };
@@ -955,16 +1001,17 @@ export async function makeRegionalMap(name: string, box: RegionBox): Promise<Res
 
 // ---------------------------------------------------------------- city maps (format 15)
 
-/** How a city map is remembered as the map last shown (`lastMapFor`). */
+/** How a city map and a building plan are remembered as the map last shown (`lastMapFor`). */
 const CITY_PREFIX = 'city:';
+const PLAN_PREFIX = 'plan:';
 
 /** Shows a city map in the Map view, in place of the map. */
 export function openCity(id: string) {
   const doc = openDoc();
   if (!doc?.cityMaps.some((c) => c.id === id)) return;
-  set({ cityKey: id, makingCity: null, makingRegional: false });
+  set({ ...NO_SHEET, cityKey: id, makingRegional: false });
   lastMapFor(doc.id).set(`${CITY_PREFIX}${id}`);
-  void loadCity(id);
+  void loadApart('city', id);
   unloadHidden();
 }
 
@@ -976,7 +1023,7 @@ export function startCity(settlement: string): Result {
   if (doc.cityMaps.some((c) => c.settlement === settlement)) return { ok: false, reason: 'This settlement already has a city map.' };
   if (!doc.map || !getWorldMap()) return { ok: false, reason: 'A city map is made from the world map, and this world has none yet.' };
   if (!isPlaced(doc, settlement)) return { ok: false, reason: 'Place the settlement on the world map first: its city map is made from the ground round it there.' };
-  set({ makingCity: settlement, makingRegional: false });
+  set({ makingCity: settlement, makingPlan: null, makingRegional: false });
   return { ok: true, value: undefined };
 }
 
@@ -1035,7 +1082,7 @@ export type CityParts = Partial<Pick<CityMap, 'buildings' | 'landmarks' | 'stree
 
 /** Changes parts of a city map by hand. Its buildings, when changed, are written to its blob with the next save. */
 export function setCityParts(cityId: string, patch: CityParts) {
-  if (unloadedCities.has(cityId)) return;
+  if (unloaded.has(cityId)) return;
   updateWorld((d) => (d.cityMaps.some((c) => c.id === cityId) ? { ...d, cityMaps: d.cityMaps.map((c) => (c.id === cityId ? { ...c, ...patch } : c)) } : d));
 }
 
@@ -1062,8 +1109,69 @@ export async function deleteCityMap(id: string) {
   updateWorld((d) => ({ ...d, cityMaps: d.cityMaps.filter((c) => c.id !== id) }));
   await flushSaves();
   savedItems.delete(id);
-  unloadedCities.delete(id);
+  unloaded.delete(id);
   await deleteBlob(doc.id, cityBlobOf(id)).catch(() => undefined);
+  void refreshStorage();
+}
+
+// ---------------------------------------------------------------- building plans (format 16)
+
+/** Shows a building plan in the Map view, in place of the map. */
+export function openPlan(id: string) {
+  const doc = openDoc();
+  if (!doc?.buildingPlans.some((p) => p.id === id)) return;
+  set({ ...NO_SHEET, planKey: id, makingRegional: false });
+  lastMapFor(doc.id).set(`${PLAN_PREFIX}${id}`);
+  void loadApart('plan', id);
+  unloadHidden();
+}
+
+/** Starts making a landmark entry's building plan: its preview is shown in the Map view. */
+export function startPlan(landmark: string): Result {
+  const doc = openDoc();
+  if (!doc) return { ok: false, reason: 'No world is open.' };
+  if (doc.records[landmark]?.kind !== 'landmark') return { ok: false, reason: 'A building plan is made for a landmark.' };
+  if (doc.buildingPlans.some((p) => p.landmark === landmark)) return { ok: false, reason: 'This landmark already has a building plan.' };
+  set({ makingPlan: landmark, makingCity: null, makingRegional: false });
+  return { ok: true, value: undefined };
+}
+
+/** Stops making a building plan (kept or not). */
+export function endPlan() {
+  if (state.makingPlan) set({ makingPlan: null });
+}
+
+/** Keeps a building plan laid out for a landmark entry, and shows it. Returns its ID. */
+export function keepPlan(landmark: string, layout: PlanLayout): Result<string> {
+  const doc = openDoc();
+  if (!doc) return { ok: false, reason: 'No world is open.' };
+  if (doc.records[landmark]?.kind !== 'landmark') return { ok: false, reason: 'The landmark is no longer in this world.' };
+  if (doc.buildingPlans.some((p) => p.landmark === landmark)) return { ok: false, reason: 'This landmark already has a building plan.' };
+  const id = newId();
+  const plan: BuildingPlan = { ...layout, id, landmark, createdAt: new Date().toISOString() };
+  updateWorld((d) => ({ ...d, buildingPlans: [...d.buildingPlans, plan] }));
+  openPlan(id);
+  return { ok: true, value: id };
+}
+
+/** A building plan of the open world, as it is now. */
+export function getPlan(id: string): BuildingPlan | null {
+  return openDoc()?.buildingPlans.find((p) => p.id === id) ?? null;
+}
+
+/** Deletes a building plan and its stored levels. */
+export async function deletePlan(id: string) {
+  const doc = openDoc();
+  if (!doc?.buildingPlans.some((p) => p.id === id)) return;
+  if (state.planKey === id) {
+    set({ planKey: null });
+    lastMapFor(doc.id).set(state.mapKey === WORLD_MAP ? null : state.mapKey);
+  }
+  updateWorld((d) => ({ ...d, buildingPlans: d.buildingPlans.filter((p) => p.id !== id) }));
+  await flushSaves();
+  savedItems.delete(id);
+  unloaded.delete(id);
+  await deleteBlob(doc.id, planBlobOf(id)).catch(() => undefined);
   void refreshStorage();
 }
 
@@ -1396,6 +1504,9 @@ export async function deleteEntry(id: string) {
   // A settlement's city map goes with it (Caleb).
   for (const c of doc.cityMaps) if (c.settlement === id) await deleteCityMap(c.id);
   if (state.makingCity === id) endCity();
+  // A landmark's building plan goes with it (Caleb).
+  for (const p of doc.buildingPlans) if (p.landmark === id) await deletePlan(p.id);
+  if (state.makingPlan === id) endPlan();
   if (r.kind === 'biome') deleteBiome(id);
   else if (r.kind === 'nation' || r.kind === 'culture' || r.kind === 'faction') deleteRegionEntry(id, r.kind);
   else

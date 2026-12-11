@@ -1,5 +1,5 @@
 import { pickColor, isHex } from './colors';
-import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, SETTLEMENT_KINDS, type CityBuilding, type CityDistrict, type CityField, type CityGround, type CityLandmark, type CityMap, type CityPoint, type CityStreet, type CityTree, type CityWall, type CityWater, type SettlementKind, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type RegionalMap, type River, type Road, type RoadKind, type Decoration, type DecorationKind, type RegionLayer, type RegionOverlay, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
+import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, SETTLEMENT_KINDS, type CityBuilding, type CityDistrict, type CityField, type CityGround, type CityLandmark, type CityMap, type CityPoint, type CityStreet, type CityTree, type CityWall, type CityWater, type SettlementKind, PLAN_KINDS, type BuildingPlan, type PlanDoor, type PlanDoorKind, type PlanFurniture, type PlanKind, type PlanLevel, type PlanRoom, type PlanRubble, type PlanStair, type PlanWall, type PlanWindow, type PlanWindowKind, type Cliff, type MapText, type TextKind, type FieldValue, type IconKind, type MapInfo, type PlacedIcon, type RecordKind, type RegionalMap, type River, type Road, type RoadKind, type Decoration, type DecorationKind, type RegionLayer, type RegionOverlay, type WorldBlob, type WorldDoc, type WorldRecord } from './types';
 
 // Every world carries a format version, both in this browser's storage and in an
 // exported file. When the shape of a world changes, FORMAT_VERSION goes up and
@@ -27,9 +27,10 @@ import { ICON_KINDS, REGION_LAYERS, RECORD_KINDS, SETTLEMENT_KINDS, type CityBui
 //  13  Maritime routes: a road may be marked `water` (over the sea and lakes, along rivers).
 //  14  Regional maps (WorldDoc.regionalMaps): sections of the world map, kept as they were.
 //  15  City maps (WorldDoc.cityMaps): a settlement's layout, in meters.
+//  16  Building plans (WorldDoc.buildingPlans): a landmark's layout, level by level, in meters.
 
 export const FORMAT = 'worldbuilding-sandbox-world';
-export const FORMAT_VERSION = 15;
+export const FORMAT_VERSION = 16;
 
 /** The file extension for exported worlds. They are JSON text. */
 export const FILE_SUFFIX = '.world.json';
@@ -106,6 +107,8 @@ function upgrade(raw: Record<string, unknown>, from: number): Record<string, unk
   if (from < 14) o = { ...o, regionalMaps: [] };
   // 14 -> 15: no city maps yet.
   if (from < 15) o = { ...o, cityMaps: [] };
+  // 15 -> 16: no building plans yet.
+  if (from < 16) o = { ...o, buildingPlans: [] };
   return o;
 }
 
@@ -356,6 +359,102 @@ function readCityMaps(v: unknown, records: Record<string, WorldRecord>): CityMap
   return out;
 }
 
+const PLAN_KIND_SET = new Set<string>(PLAN_KINDS);
+const DOOR_KINDS = new Set<string>(['door', 'double', 'secret', 'arch', 'portcullis']);
+const WINDOW_KINDS = new Set<string>(['window', 'slit']);
+const FLOORS = new Set<string>(['stone', 'wood', 'earth']);
+const list = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max) : []).map((x) => rec(x));
+
+/** A building plan's levels (stored in its blob, `PLAN_FIELDS` in the store): what reads of them, lowest first. */
+export function readPlanBulk(r: Record<string, unknown>): Pick<BuildingPlan, 'levels'> {
+  const levels: PlanLevel[] = [];
+  const ids = new Set<string>();
+  for (const l of list(r.levels, 64)) {
+    if (!isStr(l.id) || !l.id || ids.has(l.id)) continue;
+    ids.add(l.id);
+    const walls: PlanWall[] = list(l.walls, 20000)
+      .filter((x) => isStr(x.id))
+      .map((x) => ({ id: x.id as string, points: readPoints(x.points, 4000), closed: x.closed === true, thickness: isPos(x.thickness) ? Math.min(x.thickness, 20) : 0.5 }))
+      .filter((x) => x.points.length >= 2);
+    const opening = (x: Record<string, unknown>) => ({ id: x.id as string, x: x.x as number, y: x.y as number, angle: isNum(x.angle) ? x.angle : 0, width: isPos(x.width) ? Math.min(x.width, 50) : 1 });
+    const placed = (x: Record<string, unknown>) => isStr(x.id) && isNum(x.x) && isNum(x.y);
+    const doors: PlanDoor[] = list(l.doors, 20000)
+      .filter(placed)
+      .map((x) => ({ ...opening(x), kind: (isStr(x.kind) && DOOR_KINDS.has(x.kind) ? x.kind : 'door') as PlanDoorKind }));
+    const windows: PlanWindow[] = list(l.windows, 20000)
+      .filter(placed)
+      .map((x) => ({ ...opening(x), kind: (isStr(x.kind) && WINDOW_KINDS.has(x.kind) ? x.kind : 'window') as PlanWindowKind }));
+    const stairs: PlanStair[] = list(l.stairs, 2000)
+      .filter((x) => placed(x) && isStr(x.to))
+      .map((x) => {
+        const width = isPos(x.width) ? Math.min(x.width, 50) : 1.2;
+        return { id: x.id as string, x: x.x as number, y: x.y as number, angle: isNum(x.angle) ? x.angle : 0, width, length: isPos(x.length) ? Math.min(x.length, 100) : width, kind: x.kind === 'spiral' ? 'spiral' : 'straight', to: x.to as string };
+      });
+    const rooms: PlanRoom[] = list(l.rooms, 20000)
+      .filter((x) => isStr(x.id))
+      .map((x) => ({
+        id: x.id as string,
+        name: isStr(x.name) ? x.name : '',
+        points: readPoints(x.points, 4000),
+        floor: (isStr(x.floor) && FLOORS.has(x.floor) ? x.floor : 'stone') as PlanRoom['floor'],
+        open: x.open === true,
+        fallen: (Array.isArray(x.fallen) ? x.fallen.slice(0, 100) : []).map((a) => readPoints(a, 1000)).filter((a) => a.length >= 3),
+      }))
+      .filter((x) => x.points.length >= 3);
+    const furniture: PlanFurniture[] = list(l.furniture, 50000)
+      .filter((x) => placed(x) && isStr(x.kind))
+      .map((x) => ({ id: x.id as string, kind: x.kind as string, x: x.x as number, y: x.y as number, angle: isNum(x.angle) ? x.angle : 0, size: isPos(x.size) ? Math.min(x.size, 100) : 1 }));
+    const rubble: PlanRubble[] = list(l.rubble, 50000)
+      .filter((x) => isNum(x.x) && isNum(x.y) && isPos(x.r))
+      .map((x) => ({ x: x.x as number, y: x.y as number, r: Math.min(x.r as number, 50) }));
+    levels.push({
+      id: l.id,
+      name: isStr(l.name) ? l.name : '',
+      below: l.below === true,
+      walls,
+      doors,
+      windows,
+      stairs,
+      rooms,
+      furniture,
+      rubble,
+      texts: readTexts(l.texts),
+      decorations: readDecorations(l.decorations),
+    });
+  }
+  // Stairs lead to a level of the same plan.
+  for (const l of levels) l.stairs = l.stairs.filter((s) => s.to !== l.id && ids.has(s.to));
+  return { levels };
+}
+
+/** Building plans that make sense: an ID, a landmark entry that is there (at most one plan each), a size, and what reads of the rest. */
+function readBuildingPlans(v: unknown, records: Record<string, WorldRecord>): BuildingPlan[] {
+  if (!Array.isArray(v)) return [];
+  const out: BuildingPlan[] = [];
+  const ids = new Set<string>();
+  const landmarks = new Set<string>();
+  const now = new Date().toISOString();
+  for (const item of v.slice(0, 10000)) {
+    const r = rec(item);
+    if (!isStr(r.id) || !r.id || ids.has(r.id) || !isStr(r.landmark) || records[r.landmark]?.kind !== 'landmark' || landmarks.has(r.landmark)) continue;
+    if (!isPos(r.width) || !isPos(r.height)) continue;
+    ids.add(r.id);
+    landmarks.add(r.landmark);
+    out.push({
+      id: r.id,
+      landmark: r.landmark,
+      createdAt: isDate(r.createdAt) ? r.createdAt : now,
+      seed: Number.isInteger(r.seed) ? (r.seed as number) >>> 0 : 0,
+      kind: (isStr(r.kind) && PLAN_KIND_SET.has(r.kind) ? r.kind : 'hall') as PlanKind,
+      ruined: r.ruined === true,
+      width: r.width,
+      height: r.height,
+      levels: readPlanBulk(r).levels,
+    });
+  }
+  return out;
+}
+
 /** A map's region overlays, before any are painted: a grid blob each (named after the land's) and no slots. */
 export function emptyRegions(landBlob: string): Record<RegionLayer, RegionOverlay> {
   return { nation: { blob: `${landBlob}-nations`, slots: [null] }, culture: { blob: `${landBlob}-cultures`, slots: [null] }, faction: { blob: `${landBlob}-factions`, slots: [null] } };
@@ -532,6 +631,7 @@ export function readWorld(raw: unknown, version: number): Parsed<WorldDoc> {
       map: readMap(o.map),
       regionalMaps: readRegionalMaps(o.regionalMaps),
       cityMaps: readCityMaps(o.cityMaps, records),
+      buildingPlans: readBuildingPlans(o.buildingPlans, records),
     },
   };
 }

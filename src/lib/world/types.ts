@@ -225,6 +225,132 @@ export interface CityLandmark {
   entry?: string;
 }
 
+/**
+ * A building plan (format 16, Caleb): the layout of a single building, belonging to a landmark
+ * entry, with a view for each level (its floors, or common elevation planes), one shown at a
+ * time. Laid out by the app from the landmark's kind, and its footprint on a city map when the
+ * entry is linked to one there (the first), taken then and kept as made; then changed by hand.
+ * Its units are meters from its top-left corner, north up. A world has at most one for each
+ * landmark entry, and it is deleted with it.
+ */
+export interface BuildingPlan {
+  id: string;
+  /** The landmark entry it belongs to. */
+  landmark: string;
+  /** ISO timestamp. */
+  createdAt: string;
+  /** What it was laid out from: the seed, the kind of building, and whether it was then made ruined (a Ruin: laid out as the kind picked, then ruined). */
+  seed: number;
+  kind: PlanKind;
+  ruined: boolean;
+  /** Its size in meters. */
+  width: number;
+  height: number;
+  /** Stored apart from the world's record (a blob of its own): its levels, lowest first. */
+  levels: PlanLevel[];
+}
+
+/** The layouts a building plan can be laid out as: the landmark kinds that have one, and a plain building (a hall with rooms) for the others. */
+export const PLAN_KINDS = ['castle', 'fortress', 'temple', 'shrine', 'tower', 'lighthouse', 'tomb', 'mine', 'bridge', 'port', 'battlefield', 'monument', 'hall'] as const;
+export type PlanKind = (typeof PLAN_KINDS)[number];
+
+/** One level of a building plan: a floor, a cellar or crypt below ground, or a level of a mine. */
+export interface PlanLevel {
+  id: string;
+  /** Ground floor, First floor, Cellar… */
+  name: string;
+  /** Below ground: drawn in the rock. */
+  below: boolean;
+  walls: PlanWall[];
+  doors: PlanDoor[];
+  windows: PlanWindow[];
+  stairs: PlanStair[];
+  rooms: PlanRoom[];
+  furniture: PlanFurniture[];
+  /** Ruins: heaps of fallen stone. */
+  rubble: PlanRubble[];
+  texts: MapText[];
+  decorations: Decoration[];
+}
+
+/** A wall: the line along its middle (closed round, or not), and its thickness in meters. In ruins, the stretches still standing. */
+export interface PlanWall {
+  id: string;
+  points: CityPoint[];
+  closed: boolean;
+  thickness: number;
+}
+
+export type PlanDoorKind = 'door' | 'double' | 'secret' | 'arch' | 'portcullis';
+export type PlanWindowKind = 'window' | 'slit';
+
+/** A door in a wall: its middle, the way the wall runs there (degrees, clockwise from east, as text is turned), its width in meters, and its kind. */
+export interface PlanDoor {
+  id: string;
+  x: number;
+  y: number;
+  angle: number;
+  width: number;
+  kind: PlanDoorKind;
+}
+
+/** A window in a wall, as a door. */
+export interface PlanWindow {
+  id: string;
+  x: number;
+  y: number;
+  angle: number;
+  width: number;
+  kind: PlanWindowKind;
+}
+
+/**
+ * Stairs: their middle, the way they go up (degrees, clockwise from east), how wide and long
+ * they are (a spiral stair: `width` across, `length` the same), straight or spiral, and the
+ * level they lead to (each level has its own: going up on the lower, coming down on the upper).
+ */
+export interface PlanStair {
+  id: string;
+  x: number;
+  y: number;
+  angle: number;
+  width: number;
+  length: number;
+  kind: 'straight' | 'spiral';
+  to: string;
+}
+
+/**
+ * A room: its name and its outline (along the middle of its walls). Beside the agreed shape:
+ * what its floor is (drawn in the painterly look), and whether it is open to the sky (a yard).
+ * In ruins, where its floor has fallen through.
+ */
+export interface PlanRoom {
+  id: string;
+  name: string;
+  points: CityPoint[];
+  floor: 'stone' | 'wood' | 'earth';
+  open: boolean;
+  fallen: CityPoint[][];
+}
+
+/** A piece of furniture or a fitting (a bed, a table, an altar, a hearth…): its kind, its middle, how it is turned (degrees), its size across in meters. */
+export interface PlanFurniture {
+  id: string;
+  kind: string;
+  x: number;
+  y: number;
+  angle: number;
+  size: number;
+}
+
+/** A heap of fallen stone: its middle and radius in meters. */
+export interface PlanRubble {
+  x: number;
+  y: number;
+  r: number;
+}
+
 /** A field: its outline, and the compass direction its furrows run, in degrees (none for meadow). */
 export interface CityField {
   points: CityPoint[];
@@ -431,6 +557,8 @@ export interface WorldDoc {
   regionalMaps: RegionalMap[];
   /** City maps (format 15), in the order they were made: at most one for each settlement. */
   cityMaps: CityMap[];
+  /** Building plans (format 16), in the order they were made: at most one for each landmark entry. */
+  buildingPlans: BuildingPlan[];
 }
 
 /** What the world list on Home needs, kept apart so Home does not load whole worlds. */
