@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { Dices, Maximize } from 'lucide-react';
 import { alertDialog } from '../components/dialogs';
 import { Button, Segmented, Select } from '../components/ui';
-import { KIND_LEVELS, LAID_OUT, MAX_BELOW, MAX_FLOORS, generatePlan } from '../lib/plan/generate';
+import { KIND_LEVELS, LAID_OUT, generatePlan, levelRange } from '../lib/plan/generate';
 import { PLAN_LABEL, RUIN_KINDS, kindSize, planPlace } from '../lib/plan/place';
 import type { PlanDrawOptions } from '../lib/plan/render';
 import { newSeed } from '../lib/rng';
@@ -76,6 +76,8 @@ export function PlanMaker({ world, landmark }: { world: WorldDoc; landmark: stri
   };
   const kindWord = place.kindText ? place.kindText.toLowerCase() : 'landmark with no Kind';
   const own = LAID_OUT.has(kind);
+  // The levels this kind can have (a mine's floors are its pithead and a loft; a battlefield is one field).
+  const range = levelRange(kind);
 
   return (
     <div className="flex h-full flex-col">
@@ -103,7 +105,7 @@ export function PlanMaker({ world, landmark }: { world: WorldDoc; landmark: stri
                   </option>
                 ))}
               </Select>
-              <span className="block text-xs text-muted">The building it was. It is laid out whole for now; making it ruined comes next.</span>
+              <span className="block text-xs text-muted">The building it was. It is laid out whole, then made ruined: walls fallen, rubble, floors fallen through.</span>
             </label>
           )}
           <div className="flex gap-3">
@@ -119,7 +121,7 @@ export function PlanMaker({ world, landmark }: { world: WorldDoc; landmark: stri
                 className="h-9 text-sm"
                 wrapperClassName="w-full"
               >
-                {Array.from({ length: MAX_FLOORS }, (_, i) => i + 1).map((n) => (
+                {Array.from({ length: range.floors[1] - range.floors[0] + 1 }, (_, i) => range.floors[0] + i).map((n) => (
                   <option key={n} value={n}>
                     {n}
                   </option>
@@ -138,7 +140,7 @@ export function PlanMaker({ world, landmark }: { world: WorldDoc; landmark: stri
                 className="h-9 text-sm"
                 wrapperClassName="w-full"
               >
-                {Array.from({ length: MAX_BELOW + 1 }, (_, i) => i).map((n) => (
+                {Array.from({ length: range.below[1] - range.below[0] + 1 }, (_, i) => range.below[0] + i).map((n) => (
                   <option key={n} value={n}>
                     {n}
                   </option>

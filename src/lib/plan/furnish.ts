@@ -116,11 +116,10 @@ const baseName = (name: string) =>
     .replace(/[’']/g, "'")
     .trim();
 
-/** Furnishes every room of the levels given (their furniture is replaced). */
+/** Furnishes every room of the levels given, round what the layout has placed itself. */
 export function furnish(levels: PlanLevel[], seed: number) {
   const rand = seededRandom((seed ^ 0x5f3759df) >>> 0);
   for (const level of levels) {
-    level.furniture = [];
     const segs: Seg[] = [];
     for (const w of level.walls) for (let i = 1; i < w.points.length; i++) segs.push({ ax: w.points[i - 1][0], ay: w.points[i - 1][1], bx: w.points[i][0], by: w.points[i][1], t: w.thickness });
     const zones: Zone[] = [];
@@ -140,10 +139,11 @@ export function furnish(levels: PlanLevel[], seed: number) {
       }
     }
     const windows: Zone[] = level.windows.map((w) => ({ kind: 'circle', x: w.x, y: w.y, r: w.width / 2 + 0.15 }));
-    for (const room of level.rooms) {
-      if (room.points.length < 3) continue;
-      new Room(level, room, segs, zones, windows, rand).furnish();
-    }
+    level.rooms.forEach((room, i) => {
+      if (room.points.length < 3) return;
+      // The rooms drawn over this one (a building in a yard): nothing of this room's goes in them.
+      new Room(level, room, segs, zones, windows, rand, level.rooms.slice(i + 1)).furnish();
+    });
   }
 }
 
@@ -159,6 +159,7 @@ class Room {
   /** The doors into this room. */
   readonly doors: P[];
   readonly placed: Box[] = [];
+  readonly over: PlanRoom[];
   constructor(
     readonly level: PlanLevel,
     readonly room: PlanRoom,
@@ -166,6 +167,7 @@ class Room {
     readonly zones: Zone[],
     readonly windows: Zone[],
     readonly rand: () => number,
+    over: PlanRoom[],
   ) {
     this.pts = room.points;
     let x0 = Infinity;
@@ -188,6 +190,9 @@ class Room {
     this.area = Math.abs(a) / 2;
     // The walls near the room, and the doors in them that open into it.
     this.segs = allSegs.filter((s) => Math.max(s.ax, s.bx) > x0 - 1.5 && Math.min(s.ax, s.bx) < x1 + 1.5 && Math.max(s.ay, s.by) > y0 - 1.5 && Math.min(s.ay, s.by) < y1 + 1.5);
+    this.over = over.filter((r) => r.points.some(([x, y]) => x > x0 - 1 && x < x1 + 1 && y > y0 - 1 && y < y1 + 1) || inside(r.points, this.mid[0], this.mid[1]));
+    // What the layout placed itself is kept, and kept clear of.
+    for (const f of level.furniture) if (f.x > x0 - 6 && f.x < x1 + 6 && f.y > y0 - 6 && f.y < y1 + 6) this.placed.push({ x: f.x, y: f.y, a: (f.angle * Math.PI) / 180, hw: f.size / 2, hd: depthOf(f.kind, f.size) / 2 });
     this.doors = level.doors
       .filter((d) => {
         const q = (d.angle * Math.PI) / 180;
@@ -226,6 +231,10 @@ class Room {
   /** Whether a piece fits there: in the room, clear of its walls, the doors and stairs, and the pieces placed (by pad). */
   fits(b: Box, pad: number, tall: boolean, round = false) {
     if (!inside(this.pts, b.x, b.y)) return false;
+    for (const r of this.over) {
+      if (inside(r.points, b.x, b.y)) return false;
+      if (!round) for (const [x, y] of cornersOf(b)) if (inside(r.points, x, y)) return false;
+    }
     if (round) {
       // A round piece: its middle far enough from everything.
       const r = b.hw;
@@ -243,10 +252,47 @@ class Room {
     return true;
   }
 
-  /** Spots with a piece's back against a wall of the room, every 0.3 m along it. */
+  /** The sides of a room with no walls (a mine's tunnels, cut from the rock), as walls: where they open into another room left out. */
+  get edges(): Seg[] {
+    if (this.edgeSegs) return this.edgeSegs;
+    const out: Seg[] = [];
+    const others = this.level.rooms.filter((r) => r !== this.room);
+    const n = this.pts.length;
+    for (let i = 0; i < n; i++) {
+      const [ax, ay] = this.pts[i];
+      const [bx, by] = this.pts[(i + 1) % n];
+      const len = Math.hypot(bx - ax, by - ay);
+      if (len < 0.3) continue;
+      // Split at the stretches that open into another room: a step at a time, checking just outside.
+      const k = Math.max(1, Math.round(len / 0.3));
+      const ux = (bx - ax) / len;
+      const uy = (by - ay) / len;
+      let from = -1;
+      for (let j = 0; j <= k; j++) {
+        const px = ax + (bx - ax) * (j / k);
+        const py = ay + (by - ay) * (j / k);
+        let open = false;
+        for (const side of [1, -1]) {
+          const ox = px - uy * side * 0.35;
+          const oy = py + ux * side * 0.35;
+          if (!inside(this.pts, ox, oy) && others.some((r) => inside(r.points, ox, oy))) open = true;
+        }
+        if (!open && from < 0) from = j;
+        if ((open || j === k) && from >= 0) {
+          const to = open ? j - 1 : j;
+          if (to > from) out.push({ ax: ax + (bx - ax) * (from / k), ay: ay + (by - ay) * (from / k), bx: ax + (bx - ax) * (to / k), by: ay + (by - ay) * (to / k), t: 0.1 });
+          from = -1;
+        }
+      }
+    }
+    return (this.edgeSegs = out);
+  }
+  private edgeSegs: Seg[] | null = null;
+
+  /** Spots with a piece's back against a wall of the room (or, with no walls, its sides), every 0.3 m along it. */
   wallSpots(depth: number): Spot[] {
     const out: Spot[] = [];
-    for (const s of this.segs) {
+    for (const s of this.segs.length ? this.segs : this.edges) {
       const dx = s.bx - s.ax;
       const dy = s.by - s.ay;
       const len = Math.hypot(dx, dy);
@@ -614,6 +660,44 @@ class Room {
       case 'upper room':
         this.table('bench');
         this.against('chest', 1.0);
+        break;
+      // A mine's pithead and its levels.
+      case 'yard':
+        this.cluster([['crate', 0.8], ['barrel', 0.6], ['crate', 0.7]], 5);
+        this.along('trough', 2, 1, 0.5);
+        break;
+      case 'winding house':
+        this.middle('windlass', clamp(this.long * 0.45, 1.6, 3.2), 0.5);
+        this.cluster([['barrel', 0.6]], 2);
+        break;
+      case 'ore store':
+        this.along('ore', clamp(this.short * 0.4, 1.2, 2.2), 3, 0.2);
+        this.cluster([['sack', 0.65]], 2);
+        break;
+      case 'office':
+        this.againstFar('desk', 1.3);
+        this.along('shelf', 1.6, 1);
+        this.against('chest', 0.9);
+        break;
+      case 'shaft station':
+      case 'landing':
+        this.cluster([['barrel', 0.6], ['crate', 0.8]], below ? 3 : 2);
+        break;
+      case 'pump room':
+        this.middle('windlass', clamp(this.long * 0.4, 1.4, 2.4), 0.3);
+        this.against('trough', 1.6, 0.3);
+        break;
+      case 'ore chamber':
+        this.against('ore', clamp(this.short * 0.35, 1.2, 2), 0.3);
+        this.against('ore', clamp(this.short * 0.28, 1, 1.6), 0.3);
+        this.middle('cart', 0.9, 0.6, [this.alongLong + Math.PI / 2]);
+        break;
+      case 'stope':
+        this.against('ore', clamp(this.short * 0.35, 0.9, 1.6), 0.3);
+        break;
+      case 'loft':
+      case 'upper floor':
+        this.cluster([['sack', 0.65], ['crate', 0.8]], 4);
         break;
     }
   }

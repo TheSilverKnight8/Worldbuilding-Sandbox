@@ -53,6 +53,15 @@ export const FURNITURE: Record<string, FurnitureKind> = {
   urn: k('Urn', ratio(1), { round: true }),
   basin: k('Basin', ratio(0.6)),
   anvil: k('Anvil', ratio(0.45)),
+  // Sites that are not one building: camps, mines.
+  tent: k('Tent', ratio(1.3)),
+  pavilion: k('Pavilion', ratio(1), { round: true }),
+  campfire: k('Campfire', ratio(1), { round: true }),
+  wagon: k('Wagon', ratio(2)),
+  cart: k('Ore cart', ratio(1.5)),
+  ore: k('Heap of ore', ratio(1), { round: true }),
+  headframe: k('Headframe', ratio(1)),
+  stakes: k('Stakes', fixed(0.7)),
 };
 
 /** A piece's depth, in meters. */
@@ -90,6 +99,7 @@ const COLOR = {
   straw: '#d1b874',
   clay: '#b0714a',
   bronze: '#a87a3c',
+  canvas: '#e4dbc2',
 };
 
 type Fill = CanvasPattern | string;
@@ -423,6 +433,83 @@ function drawPiece(ctx: CanvasRenderingContext2D, kind: string, w: number, d: nu
       ctx.strokeStyle = ink;
       ctx.lineWidth = outline;
       ctx.stroke();
+      break;
+    }
+    case 'tent': {
+      // Canvas over a ridge, its door at the front.
+      rect(x0, y0, w, d, c(COLOR.canvas));
+      if (detail) {
+        lines([[0, y0, 0, y0 + d]]);
+        ctx.beginPath();
+        ctx.moveTo(-w * 0.18, y0 + d);
+        ctx.lineTo(0, y0 + d * 0.78);
+        ctx.lineTo(w * 0.18, y0 + d);
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = fine;
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'pavilion': {
+      circle(0, 0, r, c(COLOR.canvas));
+      if (!atlas)
+        for (let i = 0; i < 12; i += 2) {
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, r, (i / 12) * Math.PI * 2, ((i + 1) / 12) * Math.PI * 2);
+          ctx.closePath();
+          ctx.fillStyle = COLOR.cloth;
+          ctx.fill();
+        }
+      if (detail) lines(Array.from({ length: 12 }, (_, i) => [0, 0, Math.cos((i / 12) * Math.PI * 2) * r, Math.sin((i / 12) * Math.PI * 2) * r]));
+      circle(0, 0, r, null);
+      circle(0, 0, Math.max(0.08, r * 0.06), atlas ? ink : COLOR.gold, 0);
+      break;
+    }
+    case 'campfire': {
+      const n = 9;
+      for (let i = 0; i < n; i++) circle(Math.cos((i / n) * Math.PI * 2) * r * 0.78, Math.sin((i / n) * Math.PI * 2) * r * 0.78, r * 0.2, c(COLOR.stone), fine);
+      circle(0, 0, r * 0.45, atlas ? ink : COLOR.fire, 0);
+      if (!atlas) circle(0, 0, r * 0.22, COLOR.ember, 0);
+      break;
+    }
+    case 'wagon': {
+      // Its bed, four wheels, and the shafts to the front.
+      for (const sx of [-1, 1]) for (const sy of [-0.28, 0.28]) rect(sx * (w / 2 + 0.02) - 0.06, sy * d - d * 0.08, 0.12, d * 0.16, atlas ? ink : COLOR.woodDark, 0);
+      rect(x0 + 0.08, y0, w - 0.16, d * 0.8, c(COLOR.wood));
+      if (detail) lines([[-w * 0.2, y0 + d * 0.8, -w * 0.12, y0 + d], [w * 0.2, y0 + d * 0.8, w * 0.12, y0 + d]], lw(0.04, 0.7));
+      break;
+    }
+    case 'cart':
+      rect(x0, y0, w, d, c(COLOR.iron));
+      rect(x0 + w * 0.15, y0 + d * 0.12, w * 0.7, d * 0.76, atlas ? null : '#3c3631', fine);
+      if (detail) for (let i = 0; i < 4; i++) circle(x0 + w * (0.3 + 0.4 * (i % 2)), y0 + d * (0.3 + 0.4 * Math.floor(i / 2)), Math.min(w, d) * 0.1, c(COLOR.stoneDark), fine);
+      break;
+    case 'ore': {
+      circle(0, 0, r, c(COLOR.stoneDark));
+      if (detail) {
+        // Lumps over the heap, seeded by its size so they stay put.
+        let q = Math.floor(r * 1000) % 97;
+        const next = () => ((q = (q * 37 + 11) % 97) / 97);
+        for (let i = 0; i < 7; i++) {
+          const a = next() * Math.PI * 2;
+          const dd = Math.sqrt(next()) * r * 0.7;
+          circle(Math.cos(a) * dd, Math.sin(a) * dd, r * (0.1 + next() * 0.1), atlas ? null : COLOR.stone, fine);
+        }
+      }
+      break;
+    }
+    case 'headframe':
+      // A timber frame over the shaft, braced, with its wheel across.
+      rect(x0, y0, w, d, null, lw(0.08, 1.1));
+      lines([[x0, y0, x0 + w, y0 + d], [x0 + w, y0, x0, y0 + d]], lw(0.05, 0.8), atlas ? ink : COLOR.woodDark);
+      rect(-w * 0.06, y0 - 0.1, w * 0.12, d + 0.2, c(COLOR.wood), fine);
+      break;
+    case 'stakes': {
+      // A row of sharpened stakes, leaning out toward the front.
+      const n = Math.max(2, Math.round(w / 0.45));
+      lines(Array.from({ length: n }, (_, i) => [x0 + (w * (i + 0.5)) / n, y0, x0 + (w * (i + 0.5)) / n + 0.08, y0 + d]), lw(0.05, 0.8), atlas ? ink : COLOR.woodDark);
+      lines([[x0, y0 + d * 0.3, x0 + w, y0 + d * 0.3]], fine);
       break;
     }
     default:

@@ -118,8 +118,10 @@ test('every kind is laid out level by level, with stairs between the levels at t
         floors: p.levels.map((l) => R.levelFloor({ ...p, id: 'p', landmark: 'l', createdAt: '' }, l)),
         stored: p.levels.some((l) => l.rooms.some((r) => 'floor' in r)),
         below: p.levels.filter((l) => l.below).length,
-        rooms: p.levels.every((l) => l.rooms.length > 0 && l.walls.length > 0),
-        ground: p.levels[below].doors.length > 0,
+        // Walls on every level but a mine's, whose tunnels are cut from the rock.
+        rooms: p.levels.every((l) => l.rooms.length > 0 && (l.walls.length > 0 || (kind === 'mine' && l.below))),
+        // A way in on the ground; a monument's base is stepped all round.
+        ground: p.levels[below].doors.length > 0 || kind === 'monument',
         stairsMatch,
         linked,
         inSheet,
@@ -134,6 +136,112 @@ test('every kind is laid out level by level, with stairs between the levels at t
   expect(out.find((k) => k.kind === 'temple')!.names).toEqual(['Crypt', 'Ground floor']);
   expect(out.find((k) => k.kind === 'castle')!.names).toEqual(['Cellar', 'Ground floor', 'Second floor', 'Third floor']);
   expect(out.find((k) => k.kind === 'castle')!.floors).toEqual(['earth', 'stone', 'wood', 'wood']);
+  // The kinds that are not one building have their own levels (part 2).
+  expect(out.find((k) => k.kind === 'mine')!.names).toEqual(['Second level', 'First level', 'Pithead']);
+  expect(out.find((k) => k.kind === 'battlefield')!.names).toEqual(['The field']);
+  expect(out.find((k) => k.kind === 'monument')!.names).toEqual(['Base']);
+});
+
+test('rooms are furnished by what they are; a mine, a monument and a battlefield have layouts of their own; a ruin is made ruined', async ({ page }) => {
+  await home(page);
+  const out = await page.evaluate(async () => {
+    const G = await import('/src/lib/plan/generate.ts');
+    const plan = (kind: string, width: number, depth: number, floors: number, below: number, ruined = false, seed = 42) => G.generatePlan({ kind: kind as never, ruined, width, depth, floors, below, seed });
+    const inRoom = (pts: [number, number][], x: number, y: number) => {
+      let c = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) if (pts[i][1] > y !== pts[j][1] > y && x < ((pts[j][0] - pts[i][0]) * (y - pts[i][1])) / (pts[j][1] - pts[i][1]) + pts[i][0]) c = !c;
+      return c;
+    };
+    /** The kinds of furniture in the rooms with that name, on any level. */
+    const inRooms = (p: ReturnType<typeof plan>, name: string) =>
+      p.levels.flatMap((l) => l.rooms.filter((r) => r.name === name).flatMap((r) => l.furniture.filter((f) => inRoom(r.points as [number, number][], f.x, f.y)).map((f) => f.kind)));
+    const castle = plan('castle', 40, 34, 3, 1);
+    const temple = plan('temple', 30, 16.5, 1, 1);
+    const hall = plan('hall', 24, 16, 2, 1);
+    const mine = plan('mine', 60, 60, 2, 2);
+    const smallMine = plan('mine', 14, 12, 1, 1);
+    const monument = plan('monument', 20, 20, 3, 1);
+    const field = plan('battlefield', 200, 150, 1, 0);
+    const whole = plan('castle', 40, 34, 3, 1, false, 7);
+    const ruined = plan('castle', 40, 34, 3, 1, true, 7);
+    const wallLength = (p: ReturnType<typeof plan>) => p.levels.reduce((a, l) => a + l.walls.reduce((b, w) => b + w.points.slice(1).reduce((c, q, i) => c + Math.hypot(q[0] - w.points[i][0], q[1] - w.points[i][1]), 0), 0), 0);
+    const count = (p: ReturnType<typeof plan>, kind: string) => p.levels.reduce((a, l) => a + l.furniture.filter((f) => f.kind === kind).length, 0);
+    return {
+      // The same seed, the same furniture.
+      same: JSON.stringify(castle.levels.map((l) => l.furniture.map((f) => [f.kind, f.x, f.y]))) === JSON.stringify(plan('castle', 40, 34, 3, 1).levels.map((l) => l.furniture.map((f) => [f.kind, f.x, f.y]))),
+      greatHall: inRooms(castle, 'Great hall'),
+      kitchen: inRooms(castle, 'Kitchen').concat(inRooms(hall, 'Kitchen')),
+      sanctuary: inRooms(temple, 'Sanctuary'),
+      nave: inRooms(temple, 'Nave'),
+      // Nothing on the stairs.
+      clearOfStairs: [castle, temple, hall].every((p) => p.levels.every((l) => l.furniture.every((f) => l.stairs.every((s) => Math.hypot(f.x - s.x, f.y - s.y) > Math.min(s.width, s.length) / 2)))),
+      mine: {
+        tunnels: mine.levels.filter((l) => l.below).every((l) => l.rooms.length >= 3 && l.walls.length === 0),
+        rooms: mine.levels.flatMap((l) => l.rooms.map((r) => r.name)).filter(Boolean),
+        ladder: mine.levels.slice(0, -1).every((l) => l.stairs.length > 0),
+        headframe: count(mine, 'headframe'),
+        carts: count(mine, 'cart'),
+        smallTunnels: smallMine.levels[0].rooms.length,
+        smallSheet: [smallMine.width, smallMine.height],
+      },
+      monument: {
+        rooms: monument.levels.map((l) => l.rooms.map((r) => r.name)),
+        statue: monument.levels.at(-1)!.furniture.some((f) => f.kind === 'statue'),
+      },
+      field: {
+        camps: field.levels[0].rooms.map((r) => `${r.name} ${r.open}`),
+        tents: count(field, 'tent'),
+        pavilions: count(field, 'pavilion'),
+        stakes: count(field, 'stakes'),
+      },
+      ruin: {
+        flagged: ruined.ruined,
+        rubble: ruined.levels.reduce((a, l) => a + l.rubble.length, 0),
+        wholeRubble: whole.levels.reduce((a, l) => a + l.rubble.length, 0),
+        fallen: ruined.levels.reduce((a, l) => a + l.rooms.reduce((b, r) => b + r.fallen.length, 0), 0),
+        standing: wallLength(ruined) / wallLength(whole),
+        // The same rooms and stairs: only made ruined.
+        sameRooms: JSON.stringify(ruined.levels.map((l) => l.rooms.map((r) => r.points))) === JSON.stringify(whole.levels.map((l) => l.rooms.map((r) => r.points))),
+        sameStairs: JSON.stringify(ruined.levels.map((l) => l.stairs.length)) === JSON.stringify(whole.levels.map((l) => l.stairs.length)),
+        // Doors rotted away to their doorways (a secret door stays one).
+        doors: [...new Set(ruined.levels.flatMap((l) => l.doors.map((d) => d.kind)))].sort(),
+        // Less furniture; what was made of wood mostly gone.
+        furniture: [ruined.levels.reduce((a, l) => a + l.furniture.length, 0), whole.levels.reduce((a, l) => a + l.furniture.length, 0)],
+        beds: [count(ruined, 'bed'), count(whole, 'bed')],
+      },
+    };
+  });
+  expect(out.same).toBe(true);
+  expect(out.greatHall).toEqual(expect.arrayContaining(['hearth', 'long table', 'bench', 'high seat']));
+  expect(out.kitchen).toEqual(expect.arrayContaining(['hearth', 'table']));
+  expect(out.sanctuary).toContain('altar');
+  expect(out.nave.filter((k) => k === 'bench').length).toBeGreaterThanOrEqual(6);
+  expect(out.clearOfStairs).toBe(true);
+  expect(out.mine.tunnels).toBe(true);
+  expect(out.mine.rooms).toEqual(expect.arrayContaining(['Yard', 'Winding house', 'Shaft station', 'Ore chamber']));
+  expect(out.mine.ladder).toBe(true);
+  expect(out.mine.headframe).toBe(1);
+  expect(out.mine.carts).toBeGreaterThan(0);
+  // A small pithead still has tunnels round it.
+  expect(out.mine.smallTunnels).toBeGreaterThan(3);
+  expect(Math.min(...out.mine.smallSheet)).toBeGreaterThanOrEqual(30);
+  expect(out.monument.rooms).toEqual([['Vault'], ['Terrace'], ['Terrace'], ['Platform']]);
+  expect(out.monument.statue).toBe(true);
+  expect(out.field.camps).toEqual(['West camp true', 'East camp true']);
+  expect(out.field.tents).toBeGreaterThan(50);
+  expect(out.field.pavilions).toBe(2);
+  expect(out.field.stakes).toBeGreaterThan(4);
+  expect(out.ruin.flagged).toBe(true);
+  expect(out.ruin.wholeRubble).toBe(0);
+  expect(out.ruin.rubble).toBeGreaterThan(10);
+  expect(out.ruin.fallen).toBeGreaterThan(0);
+  expect(out.ruin.standing).toBeGreaterThan(0.4);
+  expect(out.ruin.standing).toBeLessThan(0.9);
+  expect(out.ruin.sameRooms).toBe(true);
+  expect(out.ruin.sameStairs).toBe(true);
+  expect(out.ruin.doors.every((k) => k === 'arch' || k === 'secret')).toBe(true);
+  expect(out.ruin.furniture[0]).toBeLessThan(out.ruin.furniture[1] * 0.6);
+  expect(out.ruin.beds[0]).toBeLessThan(out.ruin.beds[1]);
 });
 
 test('a landmark’s building plan is made from its page, kept, shown level by level, listed, stored apart and deleted with it', async ({ page }, info) => {

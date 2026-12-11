@@ -49,6 +49,7 @@ const PLAN_PAINTERLY = {
   glass: '#b9d3df',
   sill: '#c9c1af',
   leaf: '#8d5f36',
+  rubble: '#b3aa98',
 };
 
 // ---------------------------------------------------------------- what is drawn, worked out once
@@ -93,6 +94,9 @@ interface Prepared {
   names: { x: number; y: number; h: number; text: string }[];
   /** The level's walls and rooms reach no further than this (for the grid). */
   box: [number, number, number, number];
+  /** Ruins: where the floors have fallen through, and the stones of the heaps of rubble. */
+  fallen: Path2D | null;
+  rubble: { stones: Path2D; mounds: Path2D } | null;
 }
 
 const prepared = new WeakMap<PlanLevel, Prepared>();
@@ -222,6 +226,8 @@ function hatchOf(plan: BuildingPlan, level: PlanLevel, seed: number): Path2D {
  */
 export function levelFloor(plan: BuildingPlan, level: PlanLevel): RoomFloor {
   if (level.below) return 'earth';
+  // A monument's terraces are stone all the way up.
+  if (plan.kind === 'monument') return 'stone';
   const ground = plan.levels.find((l) => !l.below);
   return !ground || ground.id === level.id ? 'stone' : 'wood';
 }
@@ -362,7 +368,8 @@ function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
     const [cx, cy] = centroid(r.points);
     let placed: Prepared['names'][number] | null = null;
     // Clear of the furniture first, at no less than half the largest size; then over it if it must.
-    const top = Math.min(1.3, (ry1 - ry0) * 0.16);
+    // On a large sheet (a battlefield's camps), larger, so they can still be read with the whole sheet in view.
+    const top = Math.min(Math.max(1.3, Math.max(plan.width, plan.height) * 0.012), (ry1 - ry0) * 0.16);
     for (const furniture of [true, false])
       for (let h = top; h >= (furniture ? Math.max(0.22, top * 0.5) : 0.22) && !placed; h *= 0.88)
         for (const dy of [0, 1.3, -1.3, 2.6, -2.6, 3.9, -3.9]) {
@@ -387,9 +394,66 @@ function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
     stairs,
     names,
     box: Number.isFinite(x0) ? [x0, y0, x1, y1] : [0, 0, plan.width, plan.height],
+    fallen: fallenOf(level),
+    rubble: rubbleOf(level),
   };
   prepared.set(level, p);
   return p;
+}
+
+/** Where a ruin's floors have fallen through: one outline for each hole. */
+function fallenOf(level: PlanLevel): Path2D | null {
+  let out: Path2D | null = null;
+  for (const r of level.rooms)
+    for (const h of r.fallen) {
+      if (h.length < 3) continue;
+      out ??= new Path2D();
+      polyPath(out, h, true);
+    }
+  return out;
+}
+
+/** A ruin's heaps of fallen stone, as the stones in them: each heap's own, seeded by where it lies, so it is the same each time. */
+function rubbleOf(level: PlanLevel): { stones: Path2D; mounds: Path2D } | null {
+  if (!level.rubble.length) return null;
+  const out = new Path2D();
+  const mounds = new Path2D();
+  for (const h of level.rubble) {
+    const rand = seededRandom((Math.round(h.x * 100) * 73856093) ^ (Math.round(h.y * 100) * 19349663) ^ 0x51ed27);
+    // The heap under its stones: a ragged mound.
+    const mound = new Path2D();
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const k = h.r * (0.8 + rand() * 0.25);
+      if (i === 0) mound.moveTo(h.x + Math.cos(a) * k, h.y + Math.sin(a) * k);
+      else mound.lineTo(h.x + Math.cos(a) * k, h.y + Math.sin(a) * k);
+    }
+    mound.closePath();
+    mounds.addPath(mound);
+    const n = Math.round(Math.max(7, Math.min(70, h.r * h.r * 20)));
+    for (let k = 0; k < n; k++) {
+      // Thicker toward the middle, the larger stones there.
+      const d = Math.sqrt(rand()) * h.r * 0.92;
+      const q = rand() * Math.PI * 2;
+      const cx = h.x + Math.cos(q) * d;
+      const cy = h.y + Math.sin(q) * d;
+      const size = Math.max(0.08, Math.min(0.5, h.r * (0.12 + rand() * 0.13) * (1.3 - (0.7 * d) / h.r)));
+      const m = 5 + Math.floor(rand() * 2);
+      const turn = rand() * Math.PI;
+      const stone = new Path2D();
+      for (let i = 0; i < m; i++) {
+        const a = turn + (i / m) * Math.PI * 2;
+        const k2 = size * (0.65 + rand() * 0.45);
+        const x = cx + Math.cos(a) * k2;
+        const y = cy + Math.sin(a) * k2 * 0.8;
+        if (i === 0) stone.moveTo(x, y);
+        else stone.lineTo(x, y);
+      }
+      stone.closePath();
+      out.addPath(stone);
+    }
+  }
+  return { stones: out, mounds };
 }
 
 /** The distance from a box to a segment (0 where they meet). */
@@ -500,6 +564,11 @@ export function drawPlan(ctx: CanvasRenderingContext2D, plan: BuildingPlan, leve
   ctx.globalAlpha = 1;
   ctx.lineCap = 'round';
 
+  // The edge of the floors, in ink: under the walls where there are walls, and alone round rooms with none (a mine's tunnels).
+  ctx.strokeStyle = atlas ? ink : PLAN_PAINTERLY.wallInk;
+  ctx.lineWidth = lw(0.16, 1.6);
+  ctx.stroke(pr.rooms);
+
   // Floors.
   for (const [f, path] of pr.byFloor) {
     if (atlas) ctx.fillStyle = f === 'open' ? (pattern(ctx, PLAN_ATLAS.open, tile) ?? PLAN_ATLAS.open) : paper;
@@ -536,6 +605,15 @@ export function drawPlan(ctx: CanvasRenderingContext2D, plan: BuildingPlan, leve
     ctx.restore();
   }
 
+  // Ruins: where the floors have fallen through, a drop into the dark below, its edge ragged.
+  if (pr.fallen) {
+    ctx.fillStyle = atlas ? 'rgba(46, 36, 26, 0.78)' : 'rgba(40, 30, 22, 0.82)';
+    ctx.fill(pr.fallen);
+    ctx.strokeStyle = atlas ? ink : PLAN_PAINTERLY.wallInk;
+    ctx.lineWidth = lw(0.06, 1);
+    ctx.stroke(pr.fallen);
+  }
+
   // Furniture and fittings, on the floors.
   drawFurniture(ctx, level.furniture, { atlas, ink, paper, lw, s });
 
@@ -566,6 +644,17 @@ export function drawPlan(ctx: CanvasRenderingContext2D, plan: BuildingPlan, leve
     }
   }
   ctx.lineJoin = 'round';
+
+  // Ruins: heaps of fallen stone, over the broken ends of the walls.
+  if (pr.rubble) {
+    ctx.fillStyle = atlas ? 'rgba(90, 70, 45, 0.16)' : 'rgba(70, 60, 48, 0.22)';
+    ctx.fill(pr.rubble.mounds);
+    ctx.fillStyle = atlas ? paper : PLAN_PAINTERLY.rubble;
+    ctx.fill(pr.rubble.stones);
+    ctx.strokeStyle = atlas ? ink : PLAN_PAINTERLY.wallInk;
+    ctx.lineWidth = lw(0.025, 0.5);
+    ctx.stroke(pr.rubble.stones);
+  }
 
   // Doors and windows, cut into the walls.
   const outsideFill = atlas ? (pattern(ctx, level.below ? PLAN_ATLAS.rock : PLAN_ATLAS.outside, tile) ?? PLAN_ATLAS.outside) : level.below ? PLAN_PAINTERLY.rock : PLAN_PAINTERLY.outside;
