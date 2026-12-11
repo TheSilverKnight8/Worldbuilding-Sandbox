@@ -269,6 +269,8 @@ export interface PlanLevel {
   furniture: PlanFurniture[];
   /** Ruins: heaps of fallen stone. */
   rubble: PlanRubble[];
+  /** Water on the level (format 17, Caleb): the river under a bridge, the harbour at a port. */
+  water: PlanWater[];
   texts: MapText[];
   decorations: Decoration[];
 }
@@ -342,6 +344,12 @@ export interface PlanFurniture {
   y: number;
   angle: number;
   size: number;
+}
+
+/** An area of water on a plan's level: its outline, in meters. Where it meets the sheet's edge it runs on past it. */
+export interface PlanWater {
+  id: string;
+  points: CityPoint[];
 }
 
 /** A heap of fallen stone: its middle and radius in meters. */

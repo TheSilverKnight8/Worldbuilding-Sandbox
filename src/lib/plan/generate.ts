@@ -1,9 +1,9 @@
 import { seededRandom } from '../rng';
 import { furnish } from './furnish';
 import { ruin } from './ruin';
-import type { BuildingPlan, PlanKind, PlanWindowKind } from '../world/types';
-import { Level, ORDINALS, circlePts, clamp, dedupe, deg, hOf, inset, r2, rectPts, spiralUp, stair, wOf, type P, type Rect } from './parts';
-import { battlefield, mine, monument } from './sites';
+import { PLAN_KINDS, type BuildingPlan, type PlanKind, type PlanWindowKind } from '../world/types';
+import { Level, ORDINALS, circlePts, clamp, dedupe, deg, hOf, inset, r2, rectPts, spiralUp, stair, turnLevels, wOf, type P, type Rect } from './parts';
+import { battlefield, bridge, mine, monument, port } from './sites';
 
 // Laying out a building plan (format 16, Caleb): the app's own code. A plan is laid out from its
 // landmark's kind and footprint, level by level (lowest first), with its rooms, walls, doors,
@@ -17,6 +17,8 @@ export type PlanLayout = Omit<BuildingPlan, 'id' | 'landmark' | 'createdAt'>;
 export const MAX_FLOORS = 8;
 export const MAX_BELOW = 3;
 
+const PLAN_KIND_SET = new Set<string>(PLAN_KINDS);
+
 /** The levels a kind is laid out with at first (Caleb: by kind, changeable in the maker): floors from the ground up, and below ground. */
 export const KIND_LEVELS: Record<PlanKind, { floors: number; below: number }> = {
   castle: { floors: 3, below: 1 },
@@ -28,23 +30,22 @@ export const KIND_LEVELS: Record<PlanKind, { floors: number; below: number }> = 
   tomb: { floors: 1, below: 1 },
   hall: { floors: 2, below: 1 },
   mine: { floors: 1, below: 2 },
-  bridge: { floors: 1, below: 0 },
+  bridge: { floors: 2, below: 0 },
   port: { floors: 1, below: 0 },
   battlefield: { floors: 1, below: 0 },
   monument: { floors: 1, below: 0 },
 };
 
-/** The levels a kind can have, where it is not the usual 1 to 8 floors and 0 to 3 below: a mine's floors are its pithead and the loft over its winding house, a battlefield is one field, a monument's floors are the tiers of its base. */
+/** The levels a kind can have, where it is not the usual 1 to 8 floors and 0 to 3 below: a mine's floors are its pithead and the loft over its winding house, a battlefield is one field, a monument's floors are the tiers of its base, a bridge's are its deck and its towers' floors, a port's its quayside and the warehouses' lofts. */
 export const KIND_RANGE: Partial<Record<PlanKind, { floors: [number, number]; below: [number, number] }>> = {
   mine: { floors: [1, 2], below: [1, 3] },
   battlefield: { floors: [1, 1], below: [0, 0] },
   monument: { floors: [1, 4], below: [0, 1] },
+  bridge: { floors: [1, 3], below: [0, 0] },
+  port: { floors: [1, 3], below: [0, 1] },
 };
 /** The floors and levels below ground a kind can have. */
 export const levelRange = (kind: PlanKind) => KIND_RANGE[kind] ?? { floors: [1, MAX_FLOORS] as [number, number], below: [0, MAX_BELOW] as [number, number] };
-
-/** The kinds that have a layout of their own so far; the others are laid out as a plain building. */
-export const LAID_OUT: ReadonlySet<PlanKind> = new Set<PlanKind>(['castle', 'fortress', 'temple', 'shrine', 'tower', 'lighthouse', 'tomb', 'hall', 'mine', 'monument', 'battlefield']);
 
 export interface PlanInput {
   kind: PlanKind;
@@ -69,6 +70,8 @@ function makeLevels(kind: PlanKind, floors: number, below: number): Level[] {
       ? ['First level', 'Second level', 'Third level']
       : kind === 'monument'
         ? ['Vault', 'Lower vault', 'Deep vault']
+        : kind === 'port'
+          ? ['Cellars', 'Lower cellars', 'Deep cellars']
         : crypt
           ? ['Crypt', 'Lower crypt', 'Deep crypt']
           : ['Cellar', 'Lower cellar', 'Deep cellar'];
@@ -78,6 +81,8 @@ function makeLevels(kind: PlanKind, floors: number, below: number): Level[] {
     if (kind === 'lighthouse' && i === floors - 1 && floors > 1) return 'Lantern';
     if (kind === 'mine') return i === 0 ? 'Pithead' : 'Loft';
     if (kind === 'battlefield') return 'The field';
+    if (kind === 'bridge') return i === 0 ? 'Deck' : i === floors - 1 ? 'Tower tops' : 'Tower rooms';
+    if (kind === 'port') return ['Quayside', 'Lofts', 'Upper lofts'][i] ?? 'Upper lofts';
     if (kind === 'monument') return i === 0 ? 'Base' : `${['Second', 'Third', 'Fourth', 'Fifth'][i - 1] ?? 'Upper'} tier`;
     return ORDINALS[i] ?? `Floor ${i + 1}`;
   };
@@ -939,9 +944,14 @@ export function generatePlan(input: PlanInput): PlanLayout {
   const depth = clamp(input.depth, 3, 400);
   // A mine's tunnels reach out under the ground round its pithead: room for them on a small one.
   const margin = input.kind === 'mine' ? Math.max(sheetMargin(width, depth), Math.round(18 - Math.min(width, depth) / 2)) : sheetMargin(width, depth);
-  const F: Rect = { x0: margin, y0: margin, x1: margin + width, y1: margin + depth };
-  const sheet: Rect = { x0: 0, y0: 0, x1: width + margin * 2, y1: depth + margin * 2 };
-  const kind = LAID_OUT.has(input.kind) ? input.kind : 'hall';
+  // A bridge is laid out running east to west and a port with its water to the south, then turned
+  // a quarter turn at a time: a bridge to run along its footprint's longer side, a port's water to
+  // a side picked at random. The others are laid out as they stand.
+  const turn = input.kind === 'bridge' ? (depth > width ? 1 : 0) : input.kind === 'port' ? Math.floor(rand() * 4) : 0;
+  const [cw, ch] = turn % 2 ? [depth, width] : [width, depth];
+  const F: Rect = { x0: margin, y0: margin, x1: margin + cw, y1: margin + ch };
+  const sheet: Rect = { x0: 0, y0: 0, x1: cw + margin * 2, y1: ch + margin * 2 };
+  const kind: PlanKind = PLAN_KIND_SET.has(input.kind) ? input.kind : 'hall';
   const range = levelRange(kind);
   const floors = clamp(Math.round(input.floors), range.floors[0], range.floors[1]);
   const below = clamp(Math.round(input.below), range.below[0], range.below[1]);
@@ -970,6 +980,12 @@ export function generatePlan(input: PlanInput): PlanLayout {
     case 'battlefield':
       battlefield(levels, F, rand);
       break;
+    case 'bridge':
+      bridge(levels, F, sheet, rand);
+      break;
+    case 'port':
+      port(levels, F, sheet, rand);
+      break;
     case 'castle':
     case 'fortress':
       // Too small for a courtyard: a keep.
@@ -989,9 +1005,10 @@ export function generatePlan(input: PlanInput): PlanLayout {
       });
   }
   const out = levels.map((l) => l.level);
+  turnLevels(out, turn, sheet.x1, sheet.y1);
   // Furniture and fittings, by what each room is (part 2), with a random of their own.
   furnish(out, input.seed);
   // A Ruin: laid out whole, then made ruined (part 2).
   if (input.ruined) ruin(out, input.seed);
-  return { seed: input.seed >>> 0, kind: input.kind, ruined: input.ruined, width: r2(sheet.x1), height: r2(sheet.y1), levels: out };
+  return { seed: input.seed >>> 0, kind: input.kind, ruined: input.ruined, width: r2(width + margin * 2), height: r2(depth + margin * 2), levels: out };
 }

@@ -25,7 +25,7 @@ async function addLandmark(page: Page, name: string, kind: string) {
   );
 }
 
-test('worlds from before format 16 get no building plans; stored plans are read back, and ones that make no sense are left out', async ({ page }) => {
+test('worlds from before format 16 get no building plans; stored plans are read back (with their water, format 17), and ones that make no sense are left out', async ({ page }) => {
   await home(page);
   const out = await page.evaluate(async () => {
     const F = await import('/src/lib/world/format.ts');
@@ -42,6 +42,8 @@ test('worlds from before format 16 get no building plans; stored plans are read 
       rooms: [{ id: 'r', name: 'Hall', points: [[0, 0], [10, 0], [10, 10], [0, 10]], floor: 'wood', open: true, fallen: [] }],
       furniture: [],
       rubble: [],
+      // Water (format 17) only on the upper level: the lower one has none, as in a format 16 plan.
+      ...(below ? {} : { water: [{ id: 'river', points: [[0, 12], [20, 12], [20, 20], [0, 20]] }, { id: 'bad', points: [[0, 0], [1, 1]] }] }),
       texts: [],
       decorations: [],
     });
@@ -66,12 +68,12 @@ test('worlds from before format 16 get no building plans; stored plans are read 
         ? kept.data.buildingPlans.map((p) => ({
             id: p.id,
             kind: p.kind,
-            levels: p.levels.map((l) => ({ id: l.id, below: l.below, walls: l.walls.length, doors: l.doors.map((d) => d.kind), stairs: l.stairs.map((s) => s.to), rooms: l.rooms.map((r) => `${r.name} ${'floor' in r} ${r.open}`) })),
+            levels: p.levels.map((l) => ({ id: l.id, below: l.below, walls: l.walls.length, doors: l.doors.map((d) => d.kind), stairs: l.stairs.map((s) => s.to), rooms: l.rooms.map((r) => `${r.name} ${'floor' in r} ${r.open}`), water: l.water.map((w) => w.id) })),
           }))
         : kept.reason,
     };
   });
-  expect(out.current).toBeGreaterThanOrEqual(16);
+  expect(out.current).toBeGreaterThanOrEqual(17);
   expect(out.old).toEqual([]);
   expect(out.kept).toEqual([
     {
@@ -80,8 +82,9 @@ test('worlds from before format 16 get no building plans; stored plans are read 
       kind: 'hall',
       levels: [
         // A door of a kind the app does not know is read as a plain door; a stair to no other level is left out.
-        { id: 'a', below: true, walls: 1, doors: ['secret', 'door'], stairs: ['b'], rooms: ['Hall false true'] },
-        { id: 'b', below: false, walls: 1, doors: ['secret', 'door'], stairs: ['a'], rooms: ['Hall false true'] },
+        // Water with fewer than three points is left out.
+        { id: 'a', below: true, walls: 1, doors: ['secret', 'door'], stairs: ['b'], rooms: ['Hall false true'], water: [] },
+        { id: 'b', below: false, walls: 1, doors: ['secret', 'door'], stairs: ['a'], rooms: ['Hall false true'], water: ['river'] },
       ],
     },
   ]);
@@ -140,9 +143,11 @@ test('every kind is laid out level by level, with stairs between the levels at t
   expect(out.find((k) => k.kind === 'mine')!.names).toEqual(['Second level', 'First level', 'Pithead']);
   expect(out.find((k) => k.kind === 'battlefield')!.names).toEqual(['The field']);
   expect(out.find((k) => k.kind === 'monument')!.names).toEqual(['Base']);
+  expect(out.find((k) => k.kind === 'bridge')!.names).toEqual(['Deck', 'Tower tops']);
+  expect(out.find((k) => k.kind === 'port')!.names).toEqual(['Quayside']);
 });
 
-test('rooms are furnished by what they are; a mine, a monument and a battlefield have layouts of their own; a ruin is made ruined', async ({ page }) => {
+test('rooms are furnished by what they are; a mine, a monument, a battlefield, a bridge and a port have layouts of their own; a ruin is made ruined', async ({ page }) => {
   await home(page);
   const out = await page.evaluate(async () => {
     const G = await import('/src/lib/plan/generate.ts');
@@ -162,6 +167,23 @@ test('rooms are furnished by what they are; a mine, a monument and a battlefield
     const smallMine = plan('mine', 14, 12, 1, 1);
     const monument = plan('monument', 20, 20, 3, 1);
     const field = plan('battlefield', 200, 150, 1, 0);
+    const bridge = plan('bridge', 40, 8, 3, 0);
+    const across = plan('bridge', 8, 40, 2, 0);
+    const smallBridge = plan('bridge', 12, 5, 2, 0);
+    const harbour = plan('port', 80, 60, 2, 1);
+    /** How far a level's walls reach east to west and north to south. */
+    const reach = (l: ReturnType<typeof plan>['levels'][number]) => {
+      const xs = l.walls.flatMap((w) => w.points.map((p) => p[0]));
+      const ys = l.walls.flatMap((w) => w.points.map((p) => p[1]));
+      return [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+    };
+    /** The side of the sheet a level's water is on: where the middle of its points lies. */
+    const waterSide = (p: ReturnType<typeof plan>) => {
+      const pts = p.levels.find((l) => !l.below)!.water[0].points;
+      const mx = pts.reduce((a, q) => a + q[0], 0) / pts.length - p.width / 2;
+      const my = pts.reduce((a, q) => a + q[1], 0) / pts.length - p.height / 2;
+      return Math.abs(mx) > Math.abs(my) ? (mx > 0 ? 'east' : 'west') : my > 0 ? 'south' : 'north';
+    };
     const whole = plan('castle', 40, 34, 3, 1, false, 7);
     const ruined = plan('castle', 40, 34, 3, 1, true, 7);
     const wallLength = (p: ReturnType<typeof plan>) => p.levels.reduce((a, l) => a + l.walls.reduce((b, w) => b + w.points.slice(1).reduce((c, q, i) => c + Math.hypot(q[0] - w.points[i][0], q[1] - w.points[i][1]), 0), 0), 0);
@@ -193,6 +215,24 @@ test('rooms are furnished by what they are; a mine, a monument and a battlefield
         tents: count(field, 'tent'),
         pavilions: count(field, 'pavilion'),
         stakes: count(field, 'stakes'),
+      },
+      bridge: {
+        rooms: bridge.levels.map((l) => [...new Set(l.rooms.map((r) => r.name).filter(Boolean))].sort()),
+        // Water on every level, under the deck and round the towers.
+        water: bridge.levels.map((l) => l.water.length),
+        gates: bridge.levels[0].doors.filter((d) => d.kind === 'portcullis').length,
+        // Along the footprint's longer side.
+        runs: [reach(bridge.levels[0]), reach(across.levels[0])].map(([w, h]) => (w > h ? 'east-west' : 'north-south')),
+        smallTowers: smallBridge.levels[0].rooms.filter((r) => r.name === 'Gate passage').length,
+      },
+      port: {
+        rooms: [...new Set(harbour.levels.flatMap((l) => l.rooms.map((r) => r.name)))].sort(),
+        water: harbour.levels.map((l) => l.water.length),
+        warehouseGoods: inRooms(harbour, 'Warehouse').length,
+        bollards: count(harbour, 'bollard'),
+        cranes: count(harbour, 'crane'),
+        // The water's side is picked at random: across seeds it falls on more than one side.
+        sides: [...new Set([1, 2, 3, 4, 5, 6, 7, 8].map((seed) => waterSide(plan('port', 80, 60, 1, 0, false, seed))))].length,
       },
       ruin: {
         flagged: ruined.ruined,
@@ -231,6 +271,19 @@ test('rooms are furnished by what they are; a mine, a monument and a battlefield
   expect(out.field.tents).toBeGreaterThan(50);
   expect(out.field.pavilions).toBe(2);
   expect(out.field.stakes).toBeGreaterThan(4);
+  expect(out.bridge.rooms).toEqual([['Deck', 'Gate passage', 'Guardroom'], ['Guardroom'], ['Tower top']]);
+  expect(out.bridge.water).toEqual([1, 1, 1]);
+  expect(out.bridge.gates).toBe(2);
+  expect(out.bridge.runs).toEqual(['east-west', 'north-south']);
+  // A short bridge has one tower, in its middle.
+  expect(out.bridge.smallTowers).toBe(1);
+  expect(out.port.rooms).toEqual(['Cellar', 'Loft', 'Pier', 'Quay', 'Warehouse']);
+  // No water below ground.
+  expect(out.port.water).toEqual([0, 1, 1]);
+  expect(out.port.warehouseGoods).toBeGreaterThan(20);
+  expect(out.port.bollards).toBeGreaterThan(6);
+  expect(out.port.cranes).toBeGreaterThan(0);
+  expect(out.port.sides).toBeGreaterThan(1);
   expect(out.ruin.flagged).toBe(true);
   expect(out.ruin.wholeRubble).toBe(0);
   expect(out.ruin.rubble).toBeGreaterThan(10);

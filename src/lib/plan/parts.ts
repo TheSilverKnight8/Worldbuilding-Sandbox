@@ -39,7 +39,7 @@ export class Level {
   readonly id = newId();
   readonly level: PlanLevel;
   constructor(name: string, below: boolean) {
-    this.level = { id: this.id, name, below, walls: [], doors: [], windows: [], stairs: [], rooms: [], furniture: [], rubble: [], texts: [], decorations: [] };
+    this.level = { id: this.id, name, below, walls: [], doors: [], windows: [], stairs: [], rooms: [], furniture: [], rubble: [], water: [], texts: [], decorations: [] };
   }
   get below() {
     return this.level.below;
@@ -55,6 +55,10 @@ export class Level {
   }
   door(x: number, y: number, angle: number, width: number, kind: PlanDoorKind = 'door') {
     this.level.doors.push({ id: newId(), x: r2(x), y: r2(y), angle: r2(angle), width: r2(width), kind });
+  }
+  /** An area of water (format 17): its outline. */
+  water(points: P[]) {
+    this.level.water.push({ id: newId(), points: points.map(rp) });
   }
   window(x: number, y: number, angle: number, width: number, kind: PlanWindowKind = 'window') {
     this.level.windows.push({ id: newId(), x: r2(x), y: r2(y), angle: r2(angle), width: r2(width), kind });
@@ -75,4 +79,32 @@ export function stair(levels: Level[], i: number, x: number, y: number, kind: 's
 /** A spiral stair at one spot through levels from..to (inclusive). */
 export function spiralUp(levels: Level[], from: number, to: number, x: number, y: number, r: number) {
   for (let i = Math.max(0, from); i < Math.min(to, levels.length - 1); i++) stair(levels, i, x, y, 'spiral', 270, r * 2, r * 2);
+}
+
+/**
+ * Turns laid-out levels a quarter turn clockwise k times, in place, on a sheet w by h (as laid out;
+ * after an odd number of turns it is h by w): a layout made one way round (a bridge running east to
+ * west, a port's water to the south) set the way it is wanted.
+ */
+export function turnLevels(levels: PlanLevel[], k: number, w: number, h: number) {
+  for (let n = 0; n < ((k % 4) + 4) % 4; n++) {
+    // The sheet's height before this turn: its width after it.
+    const H = n % 2 ? w : h;
+    const pt = ([x, y]: P): P => [r2(H - y), r2(x)];
+    const turn = (a: number) => r2((a + 90) % 360);
+    const at = <T extends { x: number; y: number }>(o: T): T => {
+      const [x, y] = pt([o.x, o.y]);
+      return { ...o, x, y };
+    };
+    for (const l of levels) {
+      l.walls = l.walls.map((x) => ({ ...x, points: x.points.map(pt) }));
+      l.rooms = l.rooms.map((x) => ({ ...x, points: x.points.map(pt), fallen: x.fallen.map((f) => f.map(pt)) }));
+      l.water = l.water.map((x) => ({ ...x, points: x.points.map(pt) }));
+      l.doors = l.doors.map((x) => ({ ...at(x), angle: turn(x.angle) }));
+      l.windows = l.windows.map((x) => ({ ...at(x), angle: turn(x.angle) }));
+      l.stairs = l.stairs.map((x) => ({ ...at(x), angle: turn(x.angle) }));
+      l.furniture = l.furniture.map((x) => ({ ...at(x), angle: turn(x.angle) }));
+      l.rubble = l.rubble.map(at);
+    }
+  }
 }
