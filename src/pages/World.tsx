@@ -7,12 +7,14 @@ import { ButtonLink, Spinner, cx } from '../components/ui';
 const EntriesView = lazy(() => import('../entries/EntriesView').then((m) => ({ default: m.EntriesView })));
 const DiplomacyView = lazy(() => import('../diplomacy/DiplomacyView').then((m) => ({ default: m.DiplomacyView })));
 const TimelineView = lazy(() => import('../timeline/TimelineView').then((m) => ({ default: m.TimelineView })));
-import { cityLoaded, closeWorld, dismissNotice, getMap, openWorld, shownMapInfo, useApp } from '../lib/store';
+import { cityLoaded, closeWorld, dismissNotice, getMap, openWorld, planLoaded, shownMapInfo, useApp } from '../lib/store';
 import { WORLD_MAP } from '../lib/world/maps';
 import { MapEditor } from '../map/MapEditor';
 import { MapSetup } from '../map/MapSetup';
 import { CityMaker } from '../city/CityMaker';
 import { CityView } from '../city/CityView';
+import { PlanMaker } from '../plan/PlanMaker';
+import { PlanView } from '../plan/PlanView';
 
 /** Inside one world: the map (or setting it up), or the entries. */
 export function WorldPage() {
@@ -27,6 +29,9 @@ export function WorldPage() {
   // Or a city map (format 15), or one being made.
   const cityKey = useApp((s) => s.cityKey);
   const makingCity = useApp((s) => s.makingCity);
+  // Or a building plan (format 16), or one being made.
+  const planKey = useApp((s) => s.planKey);
+  const makingPlan = useApp((s) => s.makingPlan);
 
   useEffect(() => {
     void openWorld(id);
@@ -38,13 +43,24 @@ export function WorldPage() {
     const map = shownMapInfo(open.world);
     const data = getMap();
     const city = cityKey ? (open.world.cityMaps.find((c) => c.id === cityKey) ?? null) : null;
+    const plan = planKey ? (open.world.buildingPlans.find((p) => p.id === planKey) ?? null) : null;
     return (
       <div className="relative h-full">
         {/* The map stays as it was (view, tools, undo) while the entries are shown. */}
         {/* Each view has its own crash safety: one failing leaves the others (and the map's view and undo history) as they were. */}
         <div className={cx('h-full', view !== 'map' && 'hidden')}>
-          <ScreenError what="the map" resetKey={`${mapKey}:${cityKey ?? ''}:${makingCity ?? ''}`}>{makingCity ? (
+          <ScreenError what="the map" resetKey={`${mapKey}:${cityKey ?? ''}:${makingCity ?? ''}:${planKey ?? ''}:${makingPlan ?? ''}`}>{makingCity ? (
             <CityMaker key={makingCity} world={open.world} settlement={makingCity} />
+          ) : makingPlan ? (
+            <PlanMaker key={makingPlan} world={open.world} landmark={makingPlan} />
+          ) : plan && planLoaded(plan.id) ? (
+            <PlanView key={plan.id} world={open.world} plan={plan} />
+          ) : plan ? (
+            // Only the building plan shown is kept in memory, as a city map.
+            <div className="flex h-full items-center justify-center gap-3 text-muted" data-testid="plan-opening">
+              <Spinner />
+              Opening the building plan…
+            </div>
           ) : city && cityLoaded(city.id) ? (
             <CityView key={city.id} world={open.world} city={city} />
           ) : city ? (
