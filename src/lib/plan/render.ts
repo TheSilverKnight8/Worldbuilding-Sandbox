@@ -125,6 +125,23 @@ function wallPath(into: Path2D, w: PlanLevel['walls'][number]) {
   polyPath(into, pts, w.closed);
 }
 
+/**
+ * A level's hatching, kept for its walls and rooms as they are: a change by hand to anything else
+ * on the level (its furniture, say) does not work it out again (part 3).
+ */
+const hatches = new WeakMap<readonly PlanLevel['walls'][number][], WeakMap<readonly PlanRoom[], { key: string; path: Path2D }>>();
+function hatchFor(plan: BuildingPlan, level: PlanLevel): Path2D {
+  const seed = (plan.seed ^ hashOf(level.id)) >>> 0;
+  const key = `${seed} ${plan.width} ${plan.height} ${level.below}`;
+  let byRooms = hatches.get(level.walls);
+  if (!byRooms) hatches.set(level.walls, (byRooms = new WeakMap()));
+  const had = byRooms.get(level.rooms);
+  if (had && had.key === key) return had.path;
+  const path = hatchOf(plan, level, seed);
+  byRooms.set(level.rooms, { key, path });
+  return path;
+}
+
 /** The hatching round the outside of the walls, from a mask of the level drawn small. */
 function hatchOf(plan: BuildingPlan, level: PlanLevel, seed: number): Path2D {
   const out = new Path2D();
@@ -335,12 +352,15 @@ function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
   m.font = fontOf(NAME_FONT, 100);
   const names: Prepared['names'] = [];
   const stairBoxes = stairs.flatMap((st) => {
-    const r = Math.max(st.width, st.length) / 2;
+    // A spiral's circle; a straight stair's box as it is turned.
+    const q = (st.angle * Math.PI) / 180;
+    const ex = st.kind === 'spiral' ? st.width / 2 : Math.abs((st.length / 2) * Math.cos(q)) + Math.abs((st.width / 2) * Math.sin(q));
+    const ey = st.kind === 'spiral' ? st.width / 2 : Math.abs((st.length / 2) * Math.sin(q)) + Math.abs((st.width / 2) * Math.cos(q));
     const h = stairWordsHeight(st);
     const [lx, ly] = stairLabelAt(st, h);
     const half = (stairWords(st).length * h * 0.45) / 2;
     return [
-      [st.x - r, st.y - r, st.x + r, st.y + r],
+      [st.x - ex, st.y - ey, st.x + ex, st.y + ey],
       [lx - half, ly - h * 0.6, lx + half, ly + h * 0.6],
     ] as [number, number, number, number][];
   });
@@ -364,9 +384,13 @@ function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
     if (!r.name || r.points.length < 3) continue;
     let ry0 = Infinity;
     let ry1 = -Infinity;
-    for (const [, y] of r.points) {
+    let rx0 = Infinity;
+    let rx1 = -Infinity;
+    for (const [x, y] of r.points) {
       ry0 = Math.min(ry0, y);
       ry1 = Math.max(ry1, y);
+      rx0 = Math.min(rx0, x);
+      rx1 = Math.max(rx1, x);
     }
     const per = m.measureText(r.name).width / 100;
     const [cx, cy] = centroid(r.points);
@@ -374,15 +398,23 @@ function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
     // Clear of the furniture first, at no less than half the largest size; then over it if it must.
     // On a large sheet (a battlefield's camps), larger, so they can still be read with the whole sheet in view.
     const top = Math.min(Math.max(1.3, Math.max(plan.width, plan.height) * 0.012), (ry1 - ry0) * 0.16);
+    // Over its middle and above or below it; failing that, to either side (a room changed by hand
+    // may have a stair across its middle).
+    const across = (rx1 - rx0) * 0.25;
     for (const furniture of [true, false])
       for (let h = top; h >= (furniture ? Math.max(0.22, top * 0.5) : 0.22) && !placed; h *= 0.88)
-        for (const dy of [0, 1.3, -1.3, 2.6, -2.6, 3.9, -3.9]) {
-          const y = cy + dy * h;
-          if (!inside(r.points, cx, y)) continue;
-          if (clear(cx, y, (per * h) / 2 + h * 0.15, h * 0.62, furniture)) {
-            placed = { x: cx, y, h, text: r.name };
-            break;
+        for (const dx of [0, -across, across]) {
+          for (const dy of [0, 1.3, -1.3, 2.6, -2.6, 3.9, -3.9]) {
+            const x = cx + dx;
+            const y = cy + dy * h;
+            const hw = (per * h) / 2 + h * 0.15;
+            if (!inside(r.points, x, y) || (dx && (!inside(r.points, x - hw, y) || !inside(r.points, x + hw, y)))) continue;
+            if (clear(x, y, hw, h * 0.62, furniture)) {
+              placed = { x, y, h, text: r.name };
+              break;
+            }
           }
+          if (placed) break;
         }
     if (placed) names.push(placed);
   }
@@ -392,7 +424,7 @@ function prepare(plan: BuildingPlan, level: PlanLevel): Prepared {
     byFloor,
     boards,
     walls,
-    hatch: hatchOf(plan, level, (plan.seed ^ hashOf(level.id)) >>> 0),
+    hatch: hatchFor(plan, level),
     doors: level.doors.map((d) => ({ ...opening(d), kind: d.kind })),
     windows: level.windows.map((d) => ({ ...opening(d), kind: d.kind })),
     stairs,
@@ -631,15 +663,16 @@ export function drawPlan(ctx: CanvasRenderingContext2D, plan: BuildingPlan, leve
     ctx.fillStyle = waterFill;
     ctx.fillRect(0, 0, W, H);
     if (atlas) {
-      // Wave marks, then ripples along the shore, fainter outward.
+      // Wave marks, then ripples along the shore, fainter outward: the outermost first, as each
+      // band's water drawn over its middle would take off the lines nearer the shore drawn before it.
       ctx.strokeStyle = ink;
       ctx.globalAlpha = 0.5;
       ctx.lineWidth = lw(0.035, 0.6);
       ctx.stroke(pr.water.waves);
       for (const [d, a] of [
-        [0.6, 0.6],
-        [1.4, 0.4],
         [2.4, 0.22],
+        [1.4, 0.4],
+        [0.6, 0.6],
       ] as const) {
         ctx.globalAlpha = a;
         ctx.strokeStyle = ink;
