@@ -1071,6 +1071,65 @@ Built from those answers (the builder's choices; nothing was added to the stored
 | Fixes to part 2 found here | The ripples along water's edge in the atlas look were drawn widest last, over the others, so only one showed; now the widest is drawn first. A room's name now keeps off a straight stair by the stair's own turned outline (not a square as wide as its length), and tries spots to either side when its middle is taken, so names in narrow rooms beside stairs show; names on existing plans can sit a little differently. |
 | Speed | The hatching round the walls is kept by the level's walls and rooms, so an edit that does not change them (furniture, text) does not work it out again. |
 
+## Building plans, part 4: size testing
+
+How large a plan, and how many of them, a world can hold (as for regional and city maps, Caleb: no limit if possible, the largest workable size found by testing). The largest plan the app makes is one whose landmark is 120 m wide on a city map (the widest a landmark can be made there), with the maker's most levels (8 floors and 3 below); by kind alone, a battlefield is the largest sheet (200 × 150 m). Measured here in headless Chrome, which draws in software, as on the plan's canvas in a window of 1,600 by 950 pixels at 2 device pixels a pixel (a Mac's screen); the level drawn is the one with the most in it.
+
+**One plan:**
+
+| Plan | Sheet | Levels | Rooms | Furniture | Laid out | First drawing | Drawn again | Close in (40 px/m) | Closest (120 px/m) | Every level shown once | A piece added, drawn | A wall added, drawn | A room filled | Stored |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Tower 9 × 9 m, 4 floors | 17 × 17 m | 4 | 4 | 26 | 51 ms | 99 ms | 20 ms | 20 ms | 37 ms | 29 ms | 19 ms | 20 ms | 9 ms | 9 KB |
+| Castle 30 × 30, 3 floors and 1 below | 48 × 48 | 4 | 30 | 116 | 75 ms | 150 ms | 42 ms | 48 ms | 20 ms | 70 ms | 48 ms | 52 ms | 23 ms | 39 KB |
+| Fortress 36 × 36, 2 and 1 | 58 × 58 | 3 | 28 | 179 | 60 ms | 153 ms | 36 ms | 50 ms | 31 ms | 75 ms | 40 ms | 43 ms | 34 ms | 29 KB |
+| Plain building 24 × 16, 2 and 1 | 38 × 30 | 3 | 19 | 165 | 41 ms | 128 ms | 45 ms | 63 ms | 36 ms | 57 ms | 44 ms | 47 ms | 17 ms | 21 KB |
+| Castle 120 × 120, 8 and 3 | 144 × 144 | 11 | 78 | 427 | 261 ms | 131 ms | 18 ms | 33 ms | 29 ms | 217 ms | 28 ms | 62 ms | 30 ms | 118 KB |
+| Fortress 120 × 120, 8 and 3 | 144 × 144 | 11 | 82 | 544 | 203 ms | 132 ms | 21 ms | 35 ms | 31 ms | 208 ms | 23 ms | 42 ms | 32 ms | 89 KB |
+| Plain building 120 × 120, 8 and 3 | 144 × 144 | 11 | 65 | 627 | 483 ms | 117 ms | 19 ms | 31 ms | 30 ms | 202 ms | 20 ms | 39 ms | 54 ms | 150 KB |
+| Temple 120 × 66, 8 and 3 | 144 × 90 | 11 | 42 | 440 | 90 ms | 133 ms | 27 ms | 37 ms | 36 ms | 136 ms | 30 ms | 40 ms | 42 ms | 60 KB |
+| Mine 120 × 120, 2 and 3 | 144 × 144 | 5 | 90 | 97 | 73 ms | 132 ms | 15 ms | 80 ms | 44 ms | 112 ms | 16 ms | 33 ms | (tunnels: no walls round) | 47 KB |
+| Port 120 × 120, 3 and 1 | 144 × 144 | 4 | 36 | 899 | 82 ms | 172 ms | 24 ms | 52 ms | 38 ms | 98 ms | 33 ms | 52 ms | (on the quay: open) | 88 KB |
+| Battlefield 200 × 150 | 224 × 174 | 1 | 2 | 253 | 3 ms | 133 ms | 20 ms | 19 ms | 18 ms | 19 ms | 20 ms | 59 ms | 35 ms | 20 KB |
+| Fortress 120 × 120, 8 and 3, ruined | 144 × 144 | 11 | 82 | 94 | 216 ms | 141 ms | 21 ms | 37 ms | 32 ms | 237 ms | 28 ms | 45 ms | (in a gap: open) | 81 KB |
+
+The first drawing includes what is done once for any plan (the fonts and patterns made), so even a tower's takes about 0.1 s. A level is worked out when it is first shown and again after each change to it; with its drawing, that took 15 to 62 ms at every size. Adding a level by hand (its outside walls) took at most 6 ms, and snapping a point under 1 ms.
+
+**Many plans in one world** (kept through the store as the maker keeps them; the world map a generated one). Each plan's levels are in a blob of its own, written only when they change, and only the plan shown is kept in memory, so the world's record holds little for each (its landmark, kind, size and seed).
+
+| Plans | A save after a change | A save after a plan edit | Record | Plan blobs | Opening (the data) | Memory (JavaScript) |
+| --- | --- | --- | --- | --- | --- | --- |
+| none | | | | | | 11 MB |
+| 25 of each kind at its usual size (tower, castle, fortress, temple, shrine, plain building, lighthouse, tomb, mine, port in turn) | 18 ms | 17 ms | 0.01 MB | 0.5 MB | 22 ms | 14 MB |
+| 50 of each kind | 20 ms | 17 ms | 0.01 MB | 0.9 MB | 10 ms | 15 MB |
+| 100 of each kind | 28 ms | 17 ms | 0.03 MB | 1.8 MB | 15 ms | 15 MB |
+| 200 of each kind | 10 ms | 9 ms | 0.05 MB | 3.7 MB | 22 ms | 15 MB |
+| 25 castles 120 × 120 with 8 floors and 3 below | 13 ms | 19 ms | 0.01 MB | 3.0 MB | 23 ms | 14 MB |
+| 50 of those | 20 ms | 22 ms | 0.01 MB | 5.9 MB | 22 ms | 14 MB |
+| 100 of those | 30 ms | 10 ms | 0.03 MB | 11.8 MB | 17 ms | 15 MB |
+| 200 of those | 10 ms | 10 ms | 0.05 MB | 23.6 MB | 20 ms | 15 MB |
+
+With 200 of each kind: the world opened from its address to the plan shown in 0.33 s; another plan (a castle) shown in 88 ms (49 ms of it reading it from storage); exported in 0.17 s (a 5.3 MB file), imported in 0.17 s. With 200 of the largest castles: opened to the plan shown in 0.34 s, another shown in 0.10 s, exported in 0.70 s (25 MB), imported in 0.71 s.
+
+**Editing in the app**, on a 1,600 by 950 window at 2 device pixels a pixel: the longest pause between frames after each action (the page cannot answer meanwhile; a frame is 17 ms).
+
+| Action | Castle 120 × 120, 8 and 3 | Plain building 120 × 120, 8 and 3 | Castle 30 × 30, 3 and 1 |
+| --- | --- | --- | --- |
+| Another level shown | 50 ms | 50 ms | 67 ms |
+| The look switched | 33 ms | 33 ms | 50 ms |
+| A piece of furniture placed | 50 ms | 50 ms | 67 ms |
+| A wall's point clicked | 17 ms | 17 ms | 33 ms |
+| The pointer moved while drawing a wall | 50 ms | 50 ms | 67 ms |
+| The wall finished | 50 ms | 33 ms | 67 ms |
+| A room filled | 100 ms | 117 ms | 117 ms |
+| An erase stroke | 50 ms | 33 ms | 50 ms |
+| Undo | 50 ms | 50 ms | 50 ms |
+| Zoomed in (until drawn again) | 83 ms | 33 ms | 50 ms |
+| Panned | 67 ms | 50 ms | 33 ms |
+
+**Undo**: 250 pieces of furniture placed one at a time on the largest castle (the history keeps the last 200 steps) took the page's memory from 11.6 to 15.9 MB, the pieces included.
+
+No limit is set and nothing was changed: a plan at the largest size the app makes is as quick to show and edit as a usual one, and many plans cost little, since only the plan shown is in memory. As things stand, the maker offers up to 8 floors and 3 levels below ground (the builder's choice in part 1), more can be added by hand (part 3, with no limit), and a plan's sheet follows its landmark (at most 120 m wide from a city map; by kind, a battlefield is 200 × 150 m).
+
 ## Building plans (asked after the city maps)
 
 Next in the build order (regional maps, city maps, building plans). Already settled (see "Regional maps, city maps and building plans"): a building plan belongs to a landmark entry; its levels are floors, or common elevation planes, one shown at a time; it opens from its landmark. Caleb's answers now:
