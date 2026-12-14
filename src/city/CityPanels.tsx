@@ -16,13 +16,13 @@ export type WallTool = 'draw' | 'select' | 'gate' | 'tower' | 'erase';
 
 export const PICTURES = Object.keys(LANDMARK_PICTURES) as LandmarkPicture[];
 
-function Aside({ children }: { children: ReactNode }) {
+export function Aside({ children }: { children: ReactNode }) {
   return <aside className="scrollbar-thin flex w-72 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface">{children}</aside>;
 }
 
-function Selected({ title, onDeselect, children }: { title: string; onDeselect: () => void; children: ReactNode }) {
+export function Selected({ title, onDeselect, children }: { title: string; onDeselect: () => void; children: ReactNode }) {
   return (
-    <section className="border-b border-line px-4 py-4">
+    <section aria-label={title} className="border-b border-line px-4 py-4">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="label-caps text-accent">{title}</h2>
         <IconButton label="Done (Esc)" className="size-7" onClick={onDeselect}>
@@ -34,7 +34,7 @@ function Selected({ title, onDeselect, children }: { title: string; onDeselect: 
   );
 }
 
-function DeleteButton({ onClick }: { onClick: () => void }) {
+export function DeleteButton({ onClick }: { onClick: () => void }) {
   return (
     <Button size="sm" variant="danger" onClick={onClick}>
       <Trash2 className="size-4" />

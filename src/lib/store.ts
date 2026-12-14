@@ -1159,6 +1159,15 @@ export function getPlan(id: string): BuildingPlan | null {
   return openDoc()?.buildingPlans.find((p) => p.id === id) ?? null;
 }
 
+/**
+ * Changes a building plan's levels by hand (part 3, Caleb): all of them given, the ones not
+ * changed as they were. Written to its blob with the next save. A plan not in memory is not changed.
+ */
+export function setPlanLevels(planId: string, levels: BuildingPlan['levels']) {
+  if (unloaded.has(planId)) return;
+  updateWorld((d) => (d.buildingPlans.some((p) => p.id === planId) ? { ...d, buildingPlans: d.buildingPlans.map((p) => (p.id === planId ? { ...p, levels } : p)) } : d));
+}
+
 /** Deletes a building plan and its stored levels. */
 export async function deletePlan(id: string) {
   const doc = openDoc();
